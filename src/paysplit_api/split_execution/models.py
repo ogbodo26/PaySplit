@@ -17,9 +17,14 @@ from sqlalchemy.orm import Mapped, mapped_column
 from paysplit_api.auth.models import utc_now
 from paysplit_api.database import Base
 
-ExecutionStatus = Literal["completed", "partially_completed", "failed"]
+ExecutionStatus = Literal["pending", "completed", "partially_completed", "failed"]
 ExecutionItemStatus = Literal[
     "allocated",
+    "transfer_queued",
+    "transfer_submitted",
+    "transferred",
+    "transfer_failed",
+    "transfer_reversed",
     "skipped_insufficient_funds",
     "skipped_destination_unavailable",
     "skipped_rounded_to_zero",
@@ -32,7 +37,7 @@ class SplitExecution(Base):
     __tablename__ = "split_executions"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('completed', 'partially_completed', 'failed')",
+            "status IN ('pending', 'completed', 'partially_completed', 'failed')",
             name="ck_split_executions_status",
         ),
         CheckConstraint("currency = 'NGN'", name="ck_split_executions_currency"),
@@ -82,7 +87,9 @@ class SplitExecutionItem(Base):
             name="ck_split_execution_items_one_destination",
         ),
         CheckConstraint(
-            "status IN ('allocated', 'skipped_insufficient_funds', "
+            "status IN ('allocated', 'transfer_queued', 'transfer_submitted', "
+            "'transferred', 'transfer_failed', 'transfer_reversed', "
+            "'skipped_insufficient_funds', "
             "'skipped_destination_unavailable', 'skipped_rounded_to_zero', "
             "'skipped_provider_unavailable', 'skipped_financial_eligibility')",
             name="ck_split_execution_items_status",
@@ -96,10 +103,14 @@ class SplitExecutionItem(Base):
             name="ck_split_execution_items_actual_amount",
         ),
         CheckConstraint(
-            "(status = 'allocated' AND actual_amount_minor > 0 "
+            "(status IN ('allocated', 'transfer_queued', 'transfer_submitted', "
+            "'transferred') AND actual_amount_minor > 0 "
             "AND ledger_transaction_id IS NOT NULL) OR "
-            "(status != 'allocated' AND actual_amount_minor = 0 "
-            "AND ledger_transaction_id IS NULL)",
+            "(status IN ('transfer_failed', 'transfer_reversed') "
+            "AND actual_amount_minor = 0 AND ledger_transaction_id IS NOT NULL) OR "
+            "(status NOT IN ('allocated', 'transfer_queued', 'transfer_submitted', "
+            "'transferred', 'transfer_failed', 'transfer_reversed') "
+            "AND actual_amount_minor = 0 AND ledger_transaction_id IS NULL)",
             name="ck_split_execution_items_ledger_posting",
         ),
         UniqueConstraint("execution_id", "rule_id", name="uq_split_execution_items_rule"),

@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from typing import Protocol
 
+from paysplit_api.transfers.providers.base import TransferProvider
+
 
 @dataclass(frozen=True)
 class ProviderSalaryAccount:
@@ -19,7 +21,7 @@ class ProviderPayin:
     currency: str
 
 
-class SalaryAccountProvider(Protocol):
+class SalaryAccountProvider(TransferProvider, Protocol):
     def provision_salary_account(
         self,
         *,

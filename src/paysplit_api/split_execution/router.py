@@ -25,6 +25,7 @@ from paysplit_api.split_execution.schemas import (
     SplitPreviewResponse,
 )
 from paysplit_api.split_rules.models import SplitRule
+from paysplit_api.transfers.models import BeneficiaryTransfer
 
 router = APIRouter(tags=["Split previews"])
 
@@ -116,13 +117,7 @@ def preview_salary_split(
             raise RuntimeError(
                 "Active split rule destination is missing or belongs to another user"
             )
-        block_reason = (
-            "financial_eligibility_required"
-            if not eligible
-            else "provider_unavailable"
-            if rule.destination_type == "beneficiary"
-            else None
-        )
+        block_reason = "financial_eligibility_required" if not eligible else None
         candidates.append(
             AllocationRuleInput(
                 id=rule.id,
@@ -191,11 +186,20 @@ def get_salary_split_execution(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Split execution not found",
         )
-    items = db.scalars(
+    items = list(db.scalars(
         select(SplitExecutionItem)
         .where(SplitExecutionItem.execution_id == execution.id)
         .order_by(SplitExecutionItem.priority, SplitExecutionItem.created_at)
-    )
+    ))
+    item_ids = [item.id for item in items]
+    transfers = {
+        transfer.execution_item_id: transfer
+        for transfer in db.scalars(
+            select(BeneficiaryTransfer).where(
+                BeneficiaryTransfer.execution_item_id.in_(item_ids),
+            )
+        )
+    } if item_ids else {}
     allocations = []
     for item in items:
         destination_id = item.wallet_id or item.beneficiary_id
@@ -215,6 +219,12 @@ def get_salary_split_execution(
                 status=item.status,
                 reason=item.reason,
                 ledger_transaction_id=item.ledger_transaction_id,
+                transfer_status=(
+                    transfers[item.id].status if item.id in transfers else None
+                ),
+                transfer_reference=(
+                    transfers[item.id].reference if item.id in transfers else None
+                ),
             )
         )
     return SplitExecutionResponse(

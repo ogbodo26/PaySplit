@@ -8,6 +8,12 @@ import httpx
 
 from paysplit_api.config import Settings, get_settings
 from paysplit_api.salary.providers.base import ProviderPayin, ProviderSalaryAccount
+from paysplit_api.transfers.providers.base import (
+    ProviderTransfer,
+    ProviderTransferEvent,
+    ProviderTransferEventStatus,
+    ProviderTransferStatus,
+)
 
 PAYSTACK_API_URL = "https://api.paystack.co"
 MAX_AMOUNT_MINOR = 2**63 - 1
@@ -26,6 +32,10 @@ class PaystackUnavailable(PaystackError):
 
 
 class PaystackResponseError(PaystackError):
+    pass
+
+
+class PaystackRequestRejected(PaystackResponseError):
     pass
 
 
@@ -103,14 +113,7 @@ class PaystackProvider:
         raw_body: bytes,
         signature: str | None,
     ) -> ProviderPayin | None:
-        secret = self._secret()
-        expected = hmac.new(secret, raw_body, hashlib.sha512).hexdigest()
-        try:
-            received_signature = signature.encode("ascii") if signature is not None else b""
-        except UnicodeEncodeError as exc:
-            raise InvalidPaystackSignature("Invalid Paystack signature") from exc
-        if not hmac.compare_digest(expected.encode("ascii"), received_signature):
-            raise InvalidPaystackSignature("Invalid Paystack signature")
+        self._verify_webhook_signature(raw_body, signature)
 
         try:
             payload = json.loads(raw_body)
@@ -158,6 +161,163 @@ class PaystackProvider:
             currency=currency,
         )
 
+    def create_transfer_recipient(
+        self,
+        *,
+        name: str,
+        bank_code: str,
+        account_number: str,
+    ) -> str:
+        if (
+            not name.strip()
+            or len(name) > 100
+            or len(bank_code) != 3
+            or not bank_code.isdecimal()
+            or len(account_number) != 10
+            or not account_number.isdecimal()
+        ):
+            raise ValueError("Invalid Nigerian transfer-recipient details")
+        response = self._request(
+            "POST",
+            "/transferrecipient",
+            json_body={
+                "type": "nuban",
+                "name": name,
+                "account_number": account_number,
+                "bank_code": bank_code,
+                "currency": "NGN",
+            },
+        )
+        if response is None:
+            raise PaystackResponseError("Paystack transfer recipient response is invalid")
+        data = self._data_object(response, "transfer recipient")
+        recipient_code = data.get("recipient_code")
+        if (
+            not isinstance(recipient_code, str)
+            or not recipient_code.strip()
+            or len(recipient_code) > 100
+        ):
+            raise PaystackResponseError("Paystack transfer recipient response is invalid")
+        return recipient_code
+
+    def initiate_transfer(
+        self,
+        *,
+        amount_minor: int,
+        recipient_code: str,
+        reference: str,
+        reason: str,
+    ) -> ProviderTransfer:
+        if (
+            type(amount_minor) is not int
+            or not 0 < amount_minor <= MAX_AMOUNT_MINOR
+            or not recipient_code.strip()
+            or len(recipient_code) > 100
+            or not reference.strip()
+            or len(reference) > 100
+            or not reason.strip()
+            or len(reason) > 100
+        ):
+            raise ValueError("Invalid Paystack transfer details")
+        response = self._request(
+            "POST",
+            "/transfer",
+            json_body={
+                "source": "balance",
+                "amount": amount_minor,
+                "recipient": recipient_code,
+                "reference": reference,
+                "reason": reason,
+                "currency": "NGN",
+            },
+        )
+        if response is None:
+            raise PaystackResponseError("Paystack transfer response is invalid")
+        return self._parse_transfer_response(response, reference)
+
+    def verify_transfer(self, reference: str) -> ProviderTransfer | None:
+        response = self._request(
+            "GET",
+            f"/transfer/verify/{quote(reference, safe='')}",
+            allow_not_found=True,
+        )
+        if response is None:
+            return None
+        return self._parse_transfer_response(response, reference)
+
+    def parse_transfer_webhook(
+        self,
+        raw_body: bytes,
+        signature: str | None,
+    ) -> ProviderTransferEvent | None:
+        self._verify_webhook_signature(raw_body, signature)
+        try:
+            payload = json.loads(raw_body)
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise InvalidPaystackPayload(
+                "Paystack transfer webhook body is not valid JSON"
+            ) from exc
+        if not isinstance(payload, dict):
+            raise InvalidPaystackPayload("Paystack transfer webhook body must be an object")
+
+        event_status: ProviderTransferEventStatus | None = {
+            "transfer.success": "success",
+            "transfer.failed": "failed",
+            "transfer.reversed": "reversed",
+        }.get(payload.get("event"))
+        if event_status is None:
+            return None
+        data = payload.get("data")
+        reference = data.get("reference") if isinstance(data, dict) else None
+        if not isinstance(reference, str) or not reference.strip() or len(reference) > 100:
+            raise InvalidPaystackPayload("Paystack transfer webhook has an invalid reference")
+        return ProviderTransferEvent(reference=reference, status=event_status)
+
+    def _verify_webhook_signature(self, raw_body: bytes, signature: str | None) -> None:
+        expected = hmac.new(self._secret(), raw_body, hashlib.sha512).hexdigest()
+        try:
+            received_signature = signature.encode("ascii") if signature is not None else b""
+        except UnicodeEncodeError as exc:
+            raise InvalidPaystackSignature("Invalid Paystack signature") from exc
+        if not hmac.compare_digest(expected.encode("ascii"), received_signature):
+            raise InvalidPaystackSignature("Invalid Paystack signature")
+
+    @classmethod
+    def _parse_transfer_response(
+        cls,
+        payload: dict[str, Any],
+        reference: str,
+    ) -> ProviderTransfer:
+        data = cls._data_object(payload, "transfer")
+        returned_reference = data.get("reference")
+        status_value = data.get("status")
+        transfer_code = data.get("transfer_code")
+        allowed_statuses: tuple[ProviderTransferStatus, ...] = (
+            "pending",
+            "success",
+            "failed",
+            "reversed",
+            "otp",
+        )
+        if (
+            returned_reference != reference
+            or status_value not in allowed_statuses
+            or (
+                transfer_code is not None
+                and (
+                    not isinstance(transfer_code, str)
+                    or not transfer_code.strip()
+                    or len(transfer_code) > 100
+                )
+            )
+        ):
+            raise PaystackResponseError("Paystack transfer response is invalid")
+        return ProviderTransfer(
+            reference=reference,
+            status=status_value,
+            transfer_code=transfer_code,
+        )
+
     def _secret(self) -> bytes:
         if self.settings.paystack_secret_key is None:
             raise PaystackNotConfigured("Paystack secret key is not configured")
@@ -196,6 +356,10 @@ class PaystackProvider:
         if response.status_code == 429 or response.status_code >= 500:
             raise PaystackUnavailable(f"Paystack returned HTTP {response.status_code}")
         if not response.is_success:
+            if response.status_code in (400, 422):
+                raise PaystackRequestRejected(
+                    f"Paystack rejected the {method} request with HTTP {response.status_code}"
+                )
             raise PaystackResponseError(f"Paystack returned HTTP {response.status_code}")
         try:
             payload = response.json()

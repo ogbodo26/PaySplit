@@ -22,6 +22,7 @@ from paysplit_api.salary.providers.paystack import (
 )
 from paysplit_api.salary.schemas import SalaryAccountResponse, SalaryPayinResponse
 from paysplit_api.split_execution.service import execute_confirmed_salary_payin
+from paysplit_api.transfers.service import apply_transfer_webhook
 
 router = APIRouter(tags=["salary account"])
 MAX_PAYSTACK_WEBHOOK_BYTES = 1_048_576
@@ -179,6 +180,15 @@ async def paystack_webhook(
 ) -> Response:
     raw_body = await _read_paystack_webhook_body(request)
     try:
+        transfer_event = provider.parse_transfer_webhook(raw_body, signature)
+        if transfer_event is not None:
+            apply_transfer_webhook(
+                db,
+                reference=transfer_event.reference,
+                status=transfer_event.status,
+            )
+            db.commit()
+            return Response(status_code=status.HTTP_204_NO_CONTENT)
         payin = provider.parse_payin_webhook(raw_body, signature)
     except PaystackError as exc:
         _raise_paystack_error(exc)
