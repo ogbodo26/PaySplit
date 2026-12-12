@@ -111,6 +111,16 @@ explicit activation, pausing, resuming, editing, and soft deletion. The API
 orders rules by priority and creation time. This slice manages configuration
 only; rule execution and financial eligibility checks remain part of later work.
 
+## Split allocation preview
+
+`GET /salary-account/payins/{payin_id}/split-preview` returns a read-only
+projection of active rules for one confirmed salary pay-in. Percentage rules
+use the original pay-in amount and round down to whole minor units; rules run
+in priority order, and a rule that cannot be fully funded is skipped while
+later rules are still evaluated. This preview treats the full pay-in amount as
+unallocated because execution and ledger records are not implemented yet; it
+does not initiate transfers or change balances.
+
 ## Architecture
 
 The API uses FastAPI, SQLAlchemy, Alembic, and PostgreSQL. Runtime settings are
