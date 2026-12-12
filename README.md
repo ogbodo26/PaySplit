@@ -51,6 +51,23 @@ are configurable through environment variables. Local development uses Mailpit;
 production must configure an approved SMTP sandbox or provider and use TLS, plus
 a unique `RATE_LIMIT_SECRET` of at least 32 characters.
 
+## Profile and identity verification
+
+Verified users can read or update their profile under `/profile`. Nigerian phone
+numbers are validated and stored in E.164 format. Identity verification starts
+with `POST /kyc/verifications` using `{"document_type":"bvn"}` or
+`{"document_type":"nin"}`; users complete the hosted Dojah EasyOnboard flow, and
+can check its status under `/kyc/verifications/{id}` or refresh it with
+`POST /kyc/verifications/{id}/refresh`. The Dojah webhook endpoint is
+`/kyc/webhooks/dojah`.
+
+Configure `DOJAH_BASE_URL`, `DOJAH_APP_ID`, `DOJAH_SECRET_KEY`,
+`DOJAH_WEBHOOK_SECRET`, and `DOJAH_WIDGET_ID` from the Dojah sandbox account.
+The sandbox URL is the default. Do not send BVN/NIN values to this API or store
+identity documents or raw provider responses; only verification status and
+provider references are retained. The API approves a verification only when
+Dojah reports successful identity and liveness checks.
+
 ## Architecture
 
 The API uses FastAPI, SQLAlchemy, Alembic, and PostgreSQL. Runtime settings are

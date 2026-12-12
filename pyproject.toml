@@ -12,6 +12,8 @@ dependencies = [
     "alembic>=1.14",
     "email-validator>=2.2",
     "fastapi>=0.115",
+    "httpx>=0.28",
+    "phonenumberslite>=8.13",
     "psycopg[binary]>=3.2",
     "pydantic-settings>=2.7",
     "pwdlib[argon2]>=0.2",
@@ -21,7 +23,6 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-    "httpx>=0.28",
     "pytest>=8.3",
     "ruff>=0.9",
 ]
