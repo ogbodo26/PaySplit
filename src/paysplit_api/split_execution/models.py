@@ -40,6 +40,13 @@ class SplitExecution(Base):
             "status IN ('pending', 'completed', 'partially_completed', 'failed')",
             name="ck_split_executions_status",
         ),
+        CheckConstraint(
+            "(trigger_type = 'automatic' AND salary_payin_id IS NOT NULL "
+            "AND idempotency_key IS NULL) OR "
+            "(trigger_type = 'manual' AND salary_payin_id IS NULL "
+            "AND idempotency_key IS NOT NULL)",
+            name="ck_split_executions_trigger_source",
+        ),
         CheckConstraint("currency = 'NGN'", name="ck_split_executions_currency"),
         CheckConstraint("salary_amount_minor > 0", name="ck_split_executions_salary_amount"),
         CheckConstraint(
@@ -56,17 +63,26 @@ class SplitExecution(Base):
         ),
         CheckConstraint("remaining_amount_minor >= 0", name="ck_split_executions_remaining"),
         UniqueConstraint("salary_payin_id", name="uq_split_executions_salary_payin"),
+        UniqueConstraint(
+            "user_id",
+            "idempotency_key",
+            name="uq_split_executions_user_idempotency",
+        ),
         Index("ix_split_executions_user_created", "user_id", "created_at"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
-    salary_payin_id: Mapped[UUID] = mapped_column(
+    salary_payin_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("salary_payins.id"),
-        nullable=False,
     )
+    idempotency_key: Mapped[str | None] = mapped_column(String(128))
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="NGN")
-    trigger_type: Mapped[str] = mapped_column(String(16), nullable=False, default="automatic")
+    trigger_type: Mapped[Literal["automatic", "manual"]] = mapped_column(
+        String(16),
+        nullable=False,
+        default="automatic",
+    )
     status: Mapped[ExecutionStatus] = mapped_column(String(24), nullable=False)
     salary_amount_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
     starting_available_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)

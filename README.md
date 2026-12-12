@@ -129,6 +129,12 @@ salary-account balance, and the preview applies financial-eligibility
 restrictions. Previewing is read-only. Once a pay-in has been executed, its
 recorded result is available from
 `/salary-account/payins/{payin_id}/split-execution`.
+Eligible users can also run active rules against their current available salary
+balance with `POST /salary-account/split-executions/run-now`. Supply an
+`Idempotency-Key` header; retrying with the same key returns the original
+execution, while a new key starts a deliberate new run. Beneficiary transfers
+continue through the transfer outbox. Retrieve an execution, including a manual
+run's transfer status, from `GET /split-executions/{execution_id}`.
 
 ## Ledger
 

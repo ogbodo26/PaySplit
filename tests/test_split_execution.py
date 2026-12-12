@@ -15,7 +15,8 @@ from paysplit_api.database import Base, get_db
 from paysplit_api.destinations.models import Wallet
 from paysplit_api.kyc.models import KycVerification
 from paysplit_api.kyc.providers.base import VerificationStatus
-from paysplit_api.ledger.service import post_salary_payin
+from paysplit_api.ledger.models import LedgerAccount
+from paysplit_api.ledger.service import ledger_account_balance, post_salary_payin
 from paysplit_api.main import app
 from paysplit_api.salary.models import SalaryAccount, SalaryPayin
 from paysplit_api.split_execution.calculator import (
@@ -23,6 +24,7 @@ from paysplit_api.split_execution.calculator import (
     ExecutionBlockReason,
     calculate_split_preview,
 )
+from paysplit_api.split_execution.models import SplitExecution
 from paysplit_api.split_rules.models import AllocationMethod, SplitRule
 
 
@@ -324,3 +326,143 @@ async def test_preview_is_owner_scoped_read_only_and_uses_active_rules(
         stored_rule = db.scalar(select(SplitRule).where(SplitRule.id == active_rule_id))
         assert stored_rule is not None
         assert stored_rule.status == "active"
+
+
+@pytest.mark.anyio
+async def test_manual_split_run_uses_available_balance_and_is_idempotent(
+    client: AsyncClient,
+    session_factory: sessionmaker[Session],
+) -> None:
+    headers, user_id = create_auth_headers(
+        session_factory,
+        "manual-run@example.com",
+        "manual-run-session",
+    )
+    with session_factory() as db:
+        account = SalaryAccount(
+            user_id=user_id,
+            provider_customer_code="CUS_manual_run",
+            account_number="0123456789",
+            account_name="Ari User",
+            bank_name="Example Bank",
+        )
+        wallet = Wallet(user_id=user_id, name="Rent", category="Housing")
+        db.add_all(
+            [
+                account,
+                wallet,
+                KycVerification(
+                    user_id=user_id,
+                    document_type="bvn",
+                    status=VerificationStatus.APPROVED.value,
+                    provider_reference="kyc-manual-run-approved",
+                ),
+            ]
+        )
+        db.flush()
+        payin = SalaryPayin(
+            salary_account_id=account.id,
+            provider_reference="manual-run-payin",
+            amount_minor=10_000,
+            received_at=datetime.now(UTC),
+        )
+        db.add_all(
+            [
+                payin,
+                SplitRule(
+                    user_id=user_id,
+                    name="Rent",
+                    destination_type="wallet",
+                    wallet_id=wallet.id,
+                    allocation_method="fixed_amount",
+                    amount_minor=4_000,
+                    priority=1,
+                    status="active",
+                ),
+            ]
+        )
+        db.flush()
+        post_salary_payin(db, payin)
+        db.commit()
+        salary_account_id = account.id
+
+    missing_key = await client.post(
+        "/salary-account/split-executions/run-now",
+        headers=headers,
+    )
+    assert missing_key.status_code == 422
+
+    first = await client.post(
+        "/salary-account/split-executions/run-now",
+        headers={**headers, "Idempotency-Key": "manual-run-1"},
+    )
+    duplicate = await client.post(
+        "/salary-account/split-executions/run-now",
+        headers={**headers, "Idempotency-Key": "manual-run-1"},
+    )
+
+    assert first.status_code == 200
+    assert duplicate.status_code == 200
+    assert duplicate.json()["id"] == first.json()["id"]
+    assert first.json()["salary_payin_id"] is None
+    assert first.json()["trigger_type"] == "manual"
+    assert first.json()["salary_amount_minor"] == 10_000
+    assert first.json()["total_wallet_allocated_minor"] == 4_000
+
+    details = await client.get(
+        f"/split-executions/{first.json()['id']}",
+        headers=headers,
+    )
+    assert details.status_code == 200
+    assert details.json()["id"] == first.json()["id"]
+
+    second_run = await client.post(
+        "/salary-account/split-executions/run-now",
+        headers={**headers, "Idempotency-Key": "manual-run-2"},
+    )
+    assert second_run.status_code == 200
+    assert second_run.json()["id"] != first.json()["id"]
+    assert second_run.json()["salary_amount_minor"] == 6_000
+    assert second_run.json()["total_wallet_allocated_minor"] == 4_000
+
+    with session_factory() as db:
+        rule = db.scalar(select(SplitRule).where(SplitRule.user_id == user_id))
+        assert rule is not None
+        rule.status = "paused"
+        db.commit()
+
+    no_active_rules = await client.post(
+        "/salary-account/split-executions/run-now",
+        headers={**headers, "Idempotency-Key": "manual-run-no-rules"},
+    )
+    assert no_active_rules.status_code == 409
+
+    with session_factory() as db:
+        rule = db.scalar(select(SplitRule).where(SplitRule.user_id == user_id))
+        assert rule is not None
+        rule.status = "active"
+        rule.amount_minor = 2_000
+        db.commit()
+
+    final_balance_run = await client.post(
+        "/salary-account/split-executions/run-now",
+        headers={**headers, "Idempotency-Key": "manual-run-3"},
+    )
+    no_balance = await client.post(
+        "/salary-account/split-executions/run-now",
+        headers={**headers, "Idempotency-Key": "manual-run-4"},
+    )
+    assert final_balance_run.status_code == 200
+    assert no_balance.status_code == 409
+
+    with session_factory() as db:
+        account = db.get(SalaryAccount, salary_account_id)
+        assert account is not None
+        salary_ledger = db.scalar(
+            select(LedgerAccount).where(
+                LedgerAccount.salary_account_id == salary_account_id
+            )
+        )
+        assert salary_ledger is not None
+        assert ledger_account_balance(db, salary_ledger) == 0
+        assert len(list(db.scalars(select(SplitExecution)))) == 3

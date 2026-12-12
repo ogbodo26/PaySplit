@@ -58,9 +58,9 @@ class SplitExecutionItemResponse(BaseModel):
 
 class SplitExecutionResponse(BaseModel):
     id: UUID
-    salary_payin_id: UUID
+    salary_payin_id: UUID | None
     currency: Literal["NGN"]
-    trigger_type: Literal["automatic"]
+    trigger_type: Literal["automatic", "manual"]
     status: ExecutionStatus
     salary_amount_minor: int
     starting_available_minor: int

@@ -1,3 +1,4 @@
+from typing import Literal
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
@@ -17,6 +18,10 @@ from paysplit_api.split_execution.calculator import (
 from paysplit_api.split_execution.models import SplitExecution, SplitExecutionItem
 from paysplit_api.split_rules.models import SplitRule
 from paysplit_api.transfers.service import queue_beneficiary_transfer
+
+
+class ManualExecutionUnavailable(Exception):
+    pass
 
 
 def _salary_balance(db: Session, ledger_account_id: UUID) -> int:
@@ -131,6 +136,76 @@ def execute_confirmed_salary_payin(
         raise RuntimeError("Salary pay-in has no ledger account")
     db.flush()
     starting_available_minor = _salary_balance(db, salary_ledger_account.id)
+    return _execute_split(
+        db,
+        salary_account=salary_account,
+        salary_ledger_account=salary_ledger_account,
+        salary_payin_id=payin.id,
+        salary_amount_minor=payin.amount_minor,
+        starting_available_minor=starting_available_minor,
+        trigger_type="automatic",
+    )
+
+
+def execute_manual_split(
+    db: Session,
+    *,
+    salary_account: SalaryAccount,
+    idempotency_key: str,
+) -> SplitExecution:
+    existing = db.scalar(
+        select(SplitExecution).where(
+            SplitExecution.user_id == salary_account.user_id,
+            SplitExecution.idempotency_key == idempotency_key,
+        )
+    )
+    if existing is not None:
+        return existing
+
+    salary_ledger_account = db.scalar(
+        select(LedgerAccount).where(
+            LedgerAccount.salary_account_id == salary_account.id,
+        )
+    )
+    if salary_ledger_account is None:
+        raise ManualExecutionUnavailable("Salary account has no ledger balance")
+    if (
+        salary_ledger_account.account_type != "liability"
+        or salary_ledger_account.user_id != salary_account.user_id
+        or salary_ledger_account.currency != salary_account.currency
+    ):
+        raise RuntimeError("Salary ledger account has an invalid configuration")
+
+    db.flush()
+    starting_available_minor = _salary_balance(db, salary_ledger_account.id)
+    if starting_available_minor <= 0:
+        raise ManualExecutionUnavailable("No available salary balance to split")
+
+    return _execute_split(
+        db,
+        salary_account=salary_account,
+        salary_ledger_account=salary_ledger_account,
+        salary_payin_id=None,
+        salary_amount_minor=starting_available_minor,
+        starting_available_minor=starting_available_minor,
+        trigger_type="manual",
+        idempotency_key=idempotency_key,
+        require_active_rules=True,
+    )
+
+
+def _execute_split(
+    db: Session,
+    *,
+    salary_account: SalaryAccount,
+    salary_ledger_account: LedgerAccount,
+    salary_payin_id: UUID | None,
+    salary_amount_minor: int,
+    starting_available_minor: int,
+    trigger_type: Literal["automatic", "manual"],
+    idempotency_key: str | None = None,
+    require_active_rules: bool = False,
+) -> SplitExecution:
     eligible = evaluate_financial_eligibility(db, salary_account.user_id).eligible
 
     rules = list(
@@ -144,6 +219,8 @@ def execute_confirmed_salary_payin(
             .order_by(SplitRule.priority, SplitRule.created_at, SplitRule.id)
         )
     )
+    if require_active_rules and not rules:
+        raise ManualExecutionUnavailable("No active split rules")
     wallet_ids = [rule.wallet_id for rule in rules if rule.wallet_id is not None]
     beneficiary_ids = [
         rule.beneficiary_id for rule in rules if rule.beneficiary_id is not None
@@ -204,7 +281,7 @@ def execute_confirmed_salary_payin(
 
     db.flush()
     plan = calculate_split_preview(
-        payin.amount_minor,
+        salary_amount_minor,
         candidates,
         available_amount_minor=starting_available_minor,
     )
@@ -221,11 +298,12 @@ def execute_confirmed_salary_payin(
 
     execution = SplitExecution(
         user_id=salary_account.user_id,
-        salary_payin_id=payin.id,
-        currency=payin.currency,
-        trigger_type="automatic",
+        salary_payin_id=salary_payin_id,
+        idempotency_key=idempotency_key,
+        currency=salary_account.currency,
+        trigger_type=trigger_type,
         status=execution_status,
-        salary_amount_minor=payin.amount_minor,
+        salary_amount_minor=salary_amount_minor,
         starting_available_minor=starting_available_minor,
         total_wallet_allocated_minor=sum(
             allocation.planned_amount_minor

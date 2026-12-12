@@ -129,7 +129,11 @@ class StubTransferProvider:
         return None
 
 
-def create_queued_transfer(session_factory: sessionmaker[Session]) -> tuple[UUID, UUID]:
+def create_queued_transfer(
+    session_factory: sessionmaker[Session],
+    *,
+    manual: bool = False,
+) -> tuple[UUID, UUID]:
     with session_factory() as db:
         now = datetime.now(UTC)
         user = User(
@@ -212,9 +216,10 @@ def create_queued_transfer(session_factory: sessionmaker[Session]) -> tuple[UUID
         )
         execution = SplitExecution(
             user_id=user.id,
-            salary_payin_id=payin.id,
+            salary_payin_id=None if manual else payin.id,
+            idempotency_key="manual-transfer-run" if manual else None,
             currency="NGN",
-            trigger_type="automatic",
+            trigger_type="manual" if manual else "automatic",
             status="pending",
             salary_amount_minor=10_000,
             starting_available_minor=10_000,
@@ -298,9 +303,6 @@ def test_worker_submits_and_settles_a_transfer_and_reconciles_reversal(
 
     with session_factory() as db:
         assert apply_transfer_webhook(db, reference=reference, status="reversed")
-        db.commit()
-
-    with session_factory() as db:
         transfer = db.get(BeneficiaryTransfer, transfer_id)
         item = db.get(SplitExecutionItem, item_id)
         execution = db.scalar(select(SplitExecution))
@@ -321,6 +323,28 @@ def test_worker_submits_and_settles_a_transfer_and_reconciles_reversal(
         assert ledger_account_balance(db, salary_account) == 10_000
         assert clearing_account is not None
         assert ledger_account_balance(db, clearing_account) == 10_000
+
+
+def test_worker_reconciles_manual_execution_transfers(
+    session_factory: sessionmaker[Session],
+) -> None:
+    transfer_id, _ = create_queued_transfer(session_factory, manual=True)
+    provider = StubTransferProvider(
+        initiated=ProviderTransfer(reference="", status="success", transfer_code="TRF_manual")
+    )
+
+    assert process_next_transfer(session_factory, provider)
+    with session_factory() as db:
+        transfer = db.get(BeneficiaryTransfer, transfer_id)
+        execution = db.scalar(select(SplitExecution))
+        salary_account = db.scalar(
+            select(LedgerAccount).where(LedgerAccount.salary_account_id.is_not(None))
+        )
+        assert transfer is not None and transfer.status == "succeeded"
+        assert execution is not None and execution.status == "completed"
+        assert execution.salary_payin_id is None
+        assert salary_account is not None
+        assert ledger_account_balance(db, salary_account) == 5_000
 
 
 def test_failed_transfer_releases_reserved_salary_balance(

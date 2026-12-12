@@ -10,7 +10,7 @@ from paysplit_api.auth.models import utc_now
 from paysplit_api.destinations.models import Beneficiary
 from paysplit_api.ledger.models import LedgerAccount, LedgerEntry, LedgerTransaction
 from paysplit_api.ledger.service import PAYSTACK_CLEARING_ACCOUNT_CODE
-from paysplit_api.salary.models import SalaryAccount, SalaryPayin
+from paysplit_api.salary.models import SalaryAccount
 from paysplit_api.salary.providers.paystack import (
     PaystackNotConfigured,
     PaystackRequestRejected,
@@ -423,10 +423,11 @@ def _transfer_accounts(
     execution = db.get(SplitExecution, item.execution_id)
     if execution is None:
         raise RuntimeError("Beneficiary transfer execution no longer exists")
-    payin = db.get(SalaryPayin, execution.salary_payin_id)
-    if payin is None:
-        raise RuntimeError("Beneficiary transfer salary pay-in no longer exists")
-    salary_account = db.get(SalaryAccount, payin.salary_account_id)
+    salary_account = db.scalar(
+        select(SalaryAccount)
+        .where(SalaryAccount.user_id == execution.user_id)
+        .with_for_update()
+    )
     if salary_account is None:
         raise RuntimeError("Beneficiary transfer salary account no longer exists")
     salary_ledger_account = db.scalar(
