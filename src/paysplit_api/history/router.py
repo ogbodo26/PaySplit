@@ -1,8 +1,15 @@
+import csv
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
+from io import BytesIO, StringIO
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -18,6 +25,7 @@ from paysplit_api.split_execution.models import SplitExecutionItem
 from paysplit_api.transfers.models import BeneficiaryTransfer
 
 router = APIRouter(tags=["Transaction history"])
+MAX_STATEMENT_TRANSACTIONS = 10_000
 
 
 def _owned_transaction_ids(user_id: UUID):
@@ -150,6 +158,275 @@ def _transaction_responses(
     return responses
 
 
+def _statement_transactions(
+    db: Session,
+    *,
+    user_id: UUID,
+    start_date: date,
+    end_date: date,
+) -> list[TransactionHistoryItemResponse]:
+    if start_date > end_date:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="start_date must be on or before end_date",
+        )
+
+    start_at = datetime.combine(start_date, time.min, tzinfo=UTC)
+    end_at = datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=UTC)
+    transaction_ids = _owned_transaction_ids(user_id)
+    matching = select(LedgerTransaction).where(
+        LedgerTransaction.id.in_(transaction_ids),
+        LedgerTransaction.posted_at >= start_at,
+        LedgerTransaction.posted_at < end_at,
+    )
+    count = db.scalar(
+        select(func.count(LedgerTransaction.id)).where(
+            LedgerTransaction.id.in_(transaction_ids),
+            LedgerTransaction.posted_at >= start_at,
+            LedgerTransaction.posted_at < end_at,
+        )
+    ) or 0
+    if count > MAX_STATEMENT_TRANSACTIONS:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=(
+                f"Statement contains more than {MAX_STATEMENT_TRANSACTIONS} transactions; "
+                "request a shorter date range"
+            ),
+        )
+
+    transactions = list(
+        db.scalars(
+            matching.order_by(LedgerTransaction.posted_at, LedgerTransaction.id)
+        )
+    )
+    return _transaction_responses(db, user_id=user_id, transactions=transactions)
+
+
+def _statement_totals(
+    transactions: list[TransactionHistoryItemResponse],
+) -> dict[str, int]:
+    return {
+        direction: sum(
+            transaction.amount_minor
+            for transaction in transactions
+            if transaction.direction == direction
+        )
+        for direction in ("debit", "credit", "internal")
+    }
+
+
+def _format_amount(amount_minor: int) -> str:
+    return f"NGN {Decimal(amount_minor) / Decimal(100):,.2f}"
+
+
+def _attachment_response(
+    content: bytes | str,
+    *,
+    media_type: str,
+    filename: str,
+) -> Response:
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "private, no-store",
+        },
+    )
+
+
+def _csv_statement(
+    transactions: list[TransactionHistoryItemResponse],
+) -> str:
+    output = StringIO(newline="")
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerow(
+        [
+            "record_type",
+            "posted_at",
+            "transaction_id",
+            "transaction_type",
+            "direction",
+            "amount_minor",
+            "currency",
+            "salary_payin_id",
+            "execution_id",
+            "transfer_reference",
+            "transfer_status",
+        ]
+    )
+    for transaction in transactions:
+        writer.writerow(
+            [
+                "transaction",
+                transaction.posted_at.isoformat(),
+                transaction.id,
+                transaction.transaction_type,
+                transaction.direction,
+                transaction.amount_minor,
+                transaction.currency,
+                transaction.salary_payin_id or "",
+                transaction.execution_id or "",
+                transaction.transfer_reference or "",
+                transaction.transfer_status or "",
+            ]
+        )
+    for direction, amount_minor in _statement_totals(transactions).items():
+        writer.writerow(
+            [
+                "summary",
+                "",
+                "",
+                f"{direction}_total",
+                direction,
+                amount_minor,
+                "NGN",
+                "",
+                "",
+                "",
+                "",
+            ]
+        )
+    return output.getvalue()
+
+
+def _pdf_statement(
+    transactions: list[TransactionHistoryItemResponse],
+    *,
+    start_date: date,
+    end_date: date,
+) -> bytes:
+    output = BytesIO()
+    document = SimpleDocTemplate(
+        output,
+        pagesize=landscape(A4),
+        leftMargin=28,
+        rightMargin=28,
+        topMargin=28,
+        bottomMargin=28,
+        title="PaySplit statement",
+    )
+    styles = getSampleStyleSheet()
+    totals = _statement_totals(transactions)
+    rows = [["Posted (UTC)", "Type", "Direction", "Amount", "Transfer reference", "Status"]]
+    rows.extend(
+        [
+            transaction.posted_at.strftime("%Y-%m-%d %H:%M"),
+            transaction.transaction_type.replace("_", " ").title(),
+            transaction.direction.title(),
+            _format_amount(transaction.amount_minor),
+            transaction.transfer_reference or "",
+            transaction.transfer_status or "",
+        ]
+        for transaction in transactions
+    )
+    table = Table(
+        rows,
+        repeatRows=1,
+        colWidths=[100, 120, 75, 100, 180, 75],
+    )
+    table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#183153")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#B8C2CC")),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F2F5F8")]),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("FONTSIZE", (0, 0), (-1, -1), 8),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+            ]
+        )
+    )
+    story = [
+        Paragraph("PaySplit account statement", styles["Title"]),
+        Paragraph(
+            f"Period: {start_date.isoformat()} to {end_date.isoformat()} (UTC)",
+            styles["Normal"],
+        ),
+        Spacer(1, 10),
+        Paragraph(
+            "Totals — "
+            f"Debits: {_format_amount(totals['debit'])}; "
+            f"Credits: {_format_amount(totals['credit'])}; "
+            f"Internal movements: {_format_amount(totals['internal'])}",
+            styles["Normal"],
+        ),
+        Spacer(1, 10),
+        table,
+    ]
+    document.build(story)
+    return output.getvalue()
+
+
+def _pdf_receipt(transaction: TransactionHistoryItemResponse) -> bytes:
+    output = BytesIO()
+    document = SimpleDocTemplate(
+        output,
+        pagesize=A4,
+        title="PaySplit transaction receipt",
+    )
+    styles = getSampleStyleSheet()
+    entries = [["Account", "Side", "Amount"]]
+    entries.extend(
+        [
+            entry.account_role.replace("_", " ").title(),
+            entry.side.title(),
+            _format_amount(entry.amount_minor),
+        ]
+        for entry in transaction.entries
+    )
+    table = Table(entries, repeatRows=1, colWidths=[180, 100, 150])
+    table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#183153")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#B8C2CC")),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ]
+        )
+    )
+    story = [
+        Paragraph("PaySplit transaction receipt", styles["Title"]),
+        Paragraph(f"Transaction ID: {transaction.id}", styles["Normal"]),
+        Paragraph(
+            f"Posted (UTC): {transaction.posted_at.isoformat()}",
+            styles["Normal"],
+        ),
+        Paragraph(
+            "Type: "
+            f"{transaction.transaction_type.replace('_', ' ').title()}",
+            styles["Normal"],
+        ),
+        Paragraph(
+            f"Amount: {_format_amount(transaction.amount_minor)} "
+            f"({transaction.direction})",
+            styles["Normal"],
+        ),
+        Paragraph(
+            f"Salary pay-in ID: {transaction.salary_payin_id or 'N/A'}",
+            styles["Normal"],
+        ),
+        Paragraph(
+            f"Transfer reference: {transaction.transfer_reference or 'N/A'}",
+            styles["Normal"],
+        ),
+        Paragraph(
+            f"Transfer status: {transaction.transfer_status or 'N/A'}",
+            styles["Normal"],
+        ),
+        Spacer(1, 12),
+        table,
+    ]
+    document.build(story)
+    return output.getvalue()
+
+
 @router.get("/transactions", response_model=TransactionHistoryPageResponse)
 def list_transactions(
     user: Annotated[User, Depends(get_current_user)],
@@ -239,3 +516,75 @@ def get_transaction(
         user_id=user.id,
         transactions=[transaction],
     )[0]
+
+
+@router.get(
+    "/transactions/{transaction_id}/receipt.pdf",
+    response_class=Response,
+)
+def download_transaction_receipt(
+    transaction_id: UUID,
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> Response:
+    transaction = db.scalar(
+        select(LedgerTransaction).where(
+            LedgerTransaction.id == transaction_id,
+            LedgerTransaction.id.in_(_owned_transaction_ids(user.id)),
+        )
+    )
+    if transaction is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Transaction not found",
+        )
+    receipt = _transaction_responses(
+        db,
+        user_id=user.id,
+        transactions=[transaction],
+    )[0]
+    return _attachment_response(
+        _pdf_receipt(receipt),
+        media_type="application/pdf",
+        filename=f"paysplit-receipt-{transaction.id}.pdf",
+    )
+
+
+@router.get("/statements.csv", response_class=Response)
+def download_csv_statement(
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    start_date: Annotated[date, Query()],
+    end_date: Annotated[date, Query()],
+) -> Response:
+    transactions = _statement_transactions(
+        db,
+        user_id=user.id,
+        start_date=start_date,
+        end_date=end_date,
+    )
+    return _attachment_response(
+        _csv_statement(transactions),
+        media_type="text/csv",
+        filename=f"paysplit-statement-{start_date.isoformat()}-to-{end_date.isoformat()}.csv",
+    )
+
+
+@router.get("/statements.pdf", response_class=Response)
+def download_pdf_statement(
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    start_date: Annotated[date, Query()],
+    end_date: Annotated[date, Query()],
+) -> Response:
+    transactions = _statement_transactions(
+        db,
+        user_id=user.id,
+        start_date=start_date,
+        end_date=end_date,
+    )
+    return _attachment_response(
+        _pdf_statement(transactions, start_date=start_date, end_date=end_date),
+        media_type="application/pdf",
+        filename=f"paysplit-statement-{start_date.isoformat()}-to-{end_date.isoformat()}.pdf",
+    )
