@@ -9,7 +9,8 @@ from paysplit_api.auth.dependencies import get_current_user
 from paysplit_api.auth.models import User, utc_now
 from paysplit_api.database import get_db
 from paysplit_api.financial_eligibility import require_financial_eligibility
-from paysplit_api.ledger.service import post_salary_payin
+from paysplit_api.ledger.models import LedgerAccount
+from paysplit_api.ledger.service import ledger_account_balance, post_salary_payin
 from paysplit_api.salary.models import SalaryAccount, SalaryPayin
 from paysplit_api.salary.providers.base import SalaryAccountProvider
 from paysplit_api.salary.providers.paystack import (
@@ -20,7 +21,11 @@ from paysplit_api.salary.providers.paystack import (
     PaystackUnavailable,
     get_salary_account_provider,
 )
-from paysplit_api.salary.schemas import SalaryAccountResponse, SalaryPayinResponse
+from paysplit_api.salary.schemas import (
+    SalaryAccountBalanceResponse,
+    SalaryAccountResponse,
+    SalaryPayinResponse,
+)
 from paysplit_api.split_execution.service import execute_confirmed_salary_payin
 from paysplit_api.transfers.service import apply_transfer_webhook
 
@@ -153,6 +158,42 @@ def get_salary_account(
             detail="Salary account not found",
         )
     return _account_response(account)
+
+
+@router.get(
+    "/salary-account/balance",
+    response_model=SalaryAccountBalanceResponse,
+)
+def get_salary_account_balance(
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> SalaryAccountBalanceResponse:
+    account = db.scalar(select(SalaryAccount).where(SalaryAccount.user_id == user.id))
+    if account is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Salary account not found",
+        )
+    ledger_account = db.scalar(
+        select(LedgerAccount).where(
+            LedgerAccount.salary_account_id == account.id,
+        )
+    )
+    if ledger_account is None:
+        balance_minor = 0
+    else:
+        if (
+            ledger_account.account_type != "liability"
+            or ledger_account.user_id != account.user_id
+            or ledger_account.currency != account.currency
+        ):
+            raise RuntimeError("Salary ledger account has an invalid configuration")
+        balance_minor = ledger_account_balance(db, ledger_account)
+    return SalaryAccountBalanceResponse(
+        salary_account_id=account.id,
+        currency=account.currency,
+        available_balance_minor=balance_minor,
+    )
 
 
 @router.get("/salary-account/payins", response_model=list[SalaryPayinResponse])

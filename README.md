@@ -141,9 +141,11 @@ Beneficiary transfers. Run `python -m paysplit_api.transfers.worker` as a
 separate process alongside the API to dispatch and reconcile transfers. The
 worker uses `PAYSTACK_SECRET_KEY`, retries uncertain outcomes with stable
 references, and polls pending transfers; signed transfer webhooks are also
-reconciled at `POST /webhooks/paystack`. Salary-account balance and beneficiary
-balance endpoints are not implemented. Transfers requiring provider OTP
-authorization are released as failed; OTP completion and transfer-fee
+reconciled at `POST /webhooks/paystack`. `GET /salary-account/balance` reports
+the user's available salary liability after Wallet allocations and pending
+Beneficiary reservations; accounts without a ledger account report zero.
+Beneficiary balance endpoints are not implemented. Transfers requiring provider
+OTP authorization are released as failed; OTP completion and transfer-fee
 accounting are not implemented yet.
 
 ## Architecture

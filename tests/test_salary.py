@@ -214,6 +214,162 @@ async def test_salary_account_requires_approved_kyc_and_is_idempotent(
 
 
 @pytest.mark.anyio
+async def test_salary_account_balance_uses_available_ledger_liability(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session_factory: sessionmaker[Session],
+) -> None:
+    with session_factory() as db:
+        user = db.scalar(select(User).where(User.email == "ari.salary@example.com"))
+        assert user is not None
+        account = SalaryAccount(
+            user_id=user.id,
+            provider_customer_code="CUS_salary-balance",
+            account_number="9876543210",
+            account_name="Ari User",
+            bank_name="Example Bank",
+        )
+        db.add(account)
+        db.commit()
+        account_id = account.id
+
+    empty_balance = await client.get("/salary-account/balance", headers=auth_headers)
+    assert empty_balance.status_code == 200
+    assert empty_balance.json() == {
+        "salary_account_id": str(account_id),
+        "currency": "NGN",
+        "available_balance_minor": 0,
+    }
+
+    with session_factory() as db:
+        user = db.scalar(select(User).where(User.email == "ari.salary@example.com"))
+        account = db.get(SalaryAccount, account_id)
+        assert user is not None and account is not None
+        now = datetime.now(UTC)
+        payin = SalaryPayin(
+            salary_account_id=account.id,
+            provider_reference="salary-balance-payin",
+            amount_minor=10_000,
+            received_at=now,
+        )
+        salary_ledger = LedgerAccount(
+            code=f"salary:{account.id}:NGN",
+            account_type="liability",
+            currency="NGN",
+            user_id=user.id,
+            salary_account_id=account.id,
+        )
+        clearing_ledger = LedgerAccount(
+            code="provider:paystack:clearing:NGN",
+            account_type="asset",
+            currency="NGN",
+        )
+        wallet = Wallet(user_id=user.id, name="Rent", category="Housing")
+        db.add_all([payin, salary_ledger, clearing_ledger, wallet])
+        db.flush()
+        wallet_ledger = LedgerAccount(
+            code=f"wallet:{wallet.id}:NGN",
+            account_type="liability",
+            currency="NGN",
+            user_id=user.id,
+            wallet_id=wallet.id,
+        )
+        hold_ledger = LedgerAccount(
+            code=f"beneficiary-transfer-hold:{user.id}:NGN",
+            account_type="liability",
+            currency="NGN",
+            user_id=user.id,
+        )
+        db.add_all([wallet_ledger, hold_ledger])
+        db.flush()
+
+        payin_transaction = LedgerTransaction(
+            salary_payin_id=payin.id,
+            currency="NGN",
+            posted_at=now,
+        )
+        wallet_transaction = LedgerTransaction(
+            salary_payin_id=None,
+            currency="NGN",
+            posted_at=now,
+        )
+        hold_transaction = LedgerTransaction(
+            salary_payin_id=None,
+            currency="NGN",
+            posted_at=now,
+        )
+        db.add_all([payin_transaction, wallet_transaction, hold_transaction])
+        db.flush()
+        db.add_all(
+            [
+                LedgerEntry(
+                    ledger_transaction_id=payin_transaction.id,
+                    ledger_account_id=clearing_ledger.id,
+                    side="debit",
+                    amount_minor=10_000,
+                ),
+                LedgerEntry(
+                    ledger_transaction_id=payin_transaction.id,
+                    ledger_account_id=salary_ledger.id,
+                    side="credit",
+                    amount_minor=10_000,
+                ),
+                LedgerEntry(
+                    ledger_transaction_id=wallet_transaction.id,
+                    ledger_account_id=salary_ledger.id,
+                    side="debit",
+                    amount_minor=3_000,
+                ),
+                LedgerEntry(
+                    ledger_transaction_id=wallet_transaction.id,
+                    ledger_account_id=wallet_ledger.id,
+                    side="credit",
+                    amount_minor=3_000,
+                ),
+                LedgerEntry(
+                    ledger_transaction_id=hold_transaction.id,
+                    ledger_account_id=salary_ledger.id,
+                    side="debit",
+                    amount_minor=1_000,
+                ),
+                LedgerEntry(
+                    ledger_transaction_id=hold_transaction.id,
+                    ledger_account_id=hold_ledger.id,
+                    side="credit",
+                    amount_minor=1_000,
+                ),
+            ]
+        )
+        db.commit()
+
+    balance = await client.get("/salary-account/balance", headers=auth_headers)
+    assert balance.status_code == 200
+    assert balance.json()["available_balance_minor"] == 6_000
+
+    other_user_headers = {"Authorization": "Bearer other-salary-session"}
+    with session_factory() as db:
+        other_user = User(
+            first_name="Other",
+            last_name="User",
+            email="other-salary-balance@example.com",
+            password_hash="unused",
+            email_verified_at=datetime.now(UTC),
+        )
+        db.add(other_user)
+        db.flush()
+        db.add(
+            AuthSession(
+                user_id=other_user.id,
+                token_hash=hash_token("other-salary-session"),
+                expires_at=datetime.now(UTC) + timedelta(days=1),
+            )
+        )
+        db.commit()
+    no_account = await client.get("/salary-account/balance", headers=other_user_headers)
+    assert no_account.status_code == 404
+
+
+@pytest.mark.anyio
 async def test_paystack_webhook_records_each_provider_reference_once(
     client: AsyncClient,
     auth_headers: dict[str, str],
