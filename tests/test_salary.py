@@ -16,6 +16,7 @@ from paysplit_api.auth.models import AuthSession, User
 from paysplit_api.auth.security import hash_token
 from paysplit_api.config import Settings
 from paysplit_api.database import Base, get_db
+from paysplit_api.destinations.models import Beneficiary, Wallet
 from paysplit_api.kyc.models import KycVerification
 from paysplit_api.kyc.providers.base import VerificationStatus
 from paysplit_api.ledger.models import LedgerAccount, LedgerEntry, LedgerTransaction
@@ -27,6 +28,8 @@ from paysplit_api.salary.providers.paystack import (
     PaystackProvider,
     get_salary_account_provider,
 )
+from paysplit_api.split_execution.models import SplitExecution, SplitExecutionItem
+from paysplit_api.split_rules.models import SplitRule
 
 
 class StubSalaryProvider:
@@ -188,6 +191,7 @@ async def test_paystack_webhook_records_each_provider_reference_once(
     with session_factory() as db:
         user = db.scalar(select(User).where(User.email == "ari.salary@example.com"))
         assert user is not None
+        wallet = Wallet(user_id=user.id, name="Emergency", category="Savings")
         db.add(
             SalaryAccount(
                 user_id=user.id,
@@ -195,6 +199,20 @@ async def test_paystack_webhook_records_each_provider_reference_once(
                 account_number="9930000737",
                 account_name="Ari User",
                 bank_name="Paystack-Titan",
+            )
+        )
+        db.add(wallet)
+        db.flush()
+        db.add(
+            SplitRule(
+                user_id=user.id,
+                name="Emergency savings",
+                destination_type="wallet",
+                wallet_id=wallet.id,
+                allocation_method="fixed_amount",
+                amount_minor=50_000,
+                priority=1,
+                status="active",
             )
         )
         db.commit()
@@ -231,6 +249,13 @@ async def test_paystack_webhook_records_each_provider_reference_once(
     with session_factory() as db:
         assert db.scalar(select(func.count()).select_from(SalaryPayin)) == 1
         assert db.scalar(select(func.count()).select_from(LedgerTransaction)) == 1
+        execution = db.scalar(select(SplitExecution))
+        assert execution is not None
+        assert execution.status == "failed"
+        assert execution.total_wallet_allocated_minor == 0
+        execution_item = db.scalar(select(SplitExecutionItem))
+        assert execution_item is not None
+        assert execution_item.status == "skipped_financial_eligibility"
         ledger_transaction = db.scalar(select(LedgerTransaction))
         assert ledger_transaction is not None
         entries = list(
@@ -271,6 +296,182 @@ async def test_paystack_webhook_records_each_provider_reference_once(
     history = await client.get("/salary-account/payins", headers=auth_headers)
     assert history.status_code == 200
     assert history.json()[0]["amount_minor"] == 12_505_000
+
+
+@pytest.mark.anyio
+async def test_confirmed_payin_allocates_wallet_rules_once_and_skips_beneficiary_transfer(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session_factory: sessionmaker[Session],
+    provider: StubSalaryProvider,
+) -> None:
+    with session_factory() as db:
+        user = db.scalar(select(User).where(User.email == "ari.salary@example.com"))
+        assert user is not None
+        salary_account = SalaryAccount(
+            user_id=user.id,
+            provider_customer_code="CUS_paystack_customer",
+            account_number="9930000737",
+            account_name="Ari User",
+            bank_name="Paystack-Titan",
+        )
+        rent_wallet = Wallet(user_id=user.id, name="Rent", category="Housing")
+        savings_wallet = Wallet(user_id=user.id, name="Savings", category="Savings")
+        beneficiary = Beneficiary(
+            user_id=user.id,
+            name="Utilities",
+            category="Bills",
+            bank_name="Example Bank",
+            bank_code="058",
+            account_number="0012345678",
+        )
+        db.add_all(
+            [
+                KycVerification(
+                    user_id=user.id,
+                    document_type="bvn",
+                    status=VerificationStatus.APPROVED.value,
+                    provider_reference="kyc-ledger-approved",
+                ),
+                salary_account,
+                rent_wallet,
+                savings_wallet,
+                beneficiary,
+            ]
+        )
+        db.flush()
+        db.add_all(
+            [
+                SplitRule(
+                    user_id=user.id,
+                    name="Utilities payment",
+                    destination_type="beneficiary",
+                    beneficiary_id=beneficiary.id,
+                    allocation_method="fixed_amount",
+                    amount_minor=1_000,
+                    priority=1,
+                    status="active",
+                ),
+                SplitRule(
+                    user_id=user.id,
+                    name="Monthly rent",
+                    destination_type="wallet",
+                    wallet_id=rent_wallet.id,
+                    allocation_method="fixed_amount",
+                    amount_minor=5_000,
+                    priority=2,
+                    status="active",
+                ),
+                SplitRule(
+                    user_id=user.id,
+                    name="Savings",
+                    destination_type="wallet",
+                    wallet_id=savings_wallet.id,
+                    allocation_method="percentage",
+                    percentage=20,
+                    priority=3,
+                    status="active",
+                ),
+            ]
+        )
+        db.commit()
+        salary_account_id = salary_account.id
+
+    provider.payin = ProviderPayin(
+        customer_code="CUS_paystack_customer",
+        reference="salary-reference-wallet-split",
+        amount_minor=20_000,
+        currency="NGN",
+    )
+    first = await client.post(
+        "/webhooks/paystack",
+        content=b"{}",
+        headers={"x-paystack-signature": "stub"},
+    )
+    duplicate = await client.post(
+        "/webhooks/paystack",
+        content=b"{}",
+        headers={"x-paystack-signature": "stub"},
+    )
+    assert first.status_code == 204
+    assert duplicate.status_code == 204
+
+    with session_factory() as db:
+        payin = db.scalar(
+            select(SalaryPayin).where(
+                SalaryPayin.provider_reference == "salary-reference-wallet-split"
+            )
+        )
+        assert payin is not None
+        execution = db.scalar(
+            select(SplitExecution).where(SplitExecution.salary_payin_id == payin.id)
+        )
+        assert execution is not None
+        assert execution.status == "partially_completed"
+        assert execution.total_wallet_allocated_minor == 9_000
+        assert execution.total_beneficiary_allocated_minor == 0
+        assert execution.remaining_amount_minor == 11_000
+        items = list(
+            db.scalars(
+                select(SplitExecutionItem)
+                .where(SplitExecutionItem.execution_id == execution.id)
+                .order_by(SplitExecutionItem.priority)
+            )
+        )
+        assert [item.status for item in items] == [
+            "skipped_provider_unavailable",
+            "allocated",
+            "allocated",
+        ]
+        assert [item.actual_amount_minor for item in items] == [0, 5_000, 4_000]
+        assert db.scalar(select(func.count()).select_from(SplitExecution)) == 1
+        assert db.scalar(select(func.count()).select_from(LedgerTransaction)) == 3
+
+        salary_ledger_account = db.scalar(
+            select(LedgerAccount).where(
+                LedgerAccount.salary_account_id == salary_account_id,
+            )
+        )
+        assert salary_ledger_account is not None
+        salary_credits = db.scalar(
+            select(func.coalesce(func.sum(LedgerEntry.amount_minor), 0)).where(
+                LedgerEntry.ledger_account_id == salary_ledger_account.id,
+                LedgerEntry.side == "credit",
+            )
+        )
+        salary_debits = db.scalar(
+            select(func.coalesce(func.sum(LedgerEntry.amount_minor), 0)).where(
+                LedgerEntry.ledger_account_id == salary_ledger_account.id,
+                LedgerEntry.side == "debit",
+            )
+        )
+        assert salary_credits - salary_debits == 11_000
+        for ledger_transaction in db.scalars(select(LedgerTransaction)):
+            entries = list(
+                db.scalars(
+                    select(LedgerEntry).where(
+                        LedgerEntry.ledger_transaction_id == ledger_transaction.id,
+                    )
+                )
+            )
+            assert sum(entry.amount_minor for entry in entries if entry.side == "debit") == (
+                sum(entry.amount_minor for entry in entries if entry.side == "credit")
+            )
+
+    payin = await client.get("/salary-account/payins", headers=auth_headers)
+    payin_id = payin.json()[0]["id"]
+    execution_view = await client.get(
+        f"/salary-account/payins/{payin_id}/split-execution",
+        headers=auth_headers,
+    )
+    assert execution_view.status_code == 200
+    assert execution_view.json()["total_wallet_allocated_minor"] == 9_000
+    assert (
+        await client.get(
+            f"/salary-account/payins/{payin_id}/split-preview",
+            headers=auth_headers,
+        )
+    ).status_code == 409
 
 
 def test_paystack_creates_a_customer_and_dedicated_account() -> None:

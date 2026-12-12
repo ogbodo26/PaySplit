@@ -21,6 +21,7 @@ from paysplit_api.salary.providers.paystack import (
     get_salary_account_provider,
 )
 from paysplit_api.salary.schemas import SalaryAccountResponse, SalaryPayinResponse
+from paysplit_api.split_execution.service import execute_confirmed_salary_payin
 
 router = APIRouter(tags=["salary account"])
 MAX_PAYSTACK_WEBHOOK_BYTES = 1_048_576
@@ -188,7 +189,7 @@ async def paystack_webhook(
         select(SalaryAccount).where(
             SalaryAccount.provider == "paystack",
             SalaryAccount.provider_customer_code == payin.customer_code,
-        )
+        ).with_for_update()
     )
     if account is None:
         return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -213,6 +214,7 @@ async def paystack_webhook(
         db.add(salary_payin)
         db.flush()
         post_salary_payin(db, salary_payin)
+        execute_confirmed_salary_payin(db, salary_payin)
         db.commit()
     except IntegrityError:
         db.rollback()

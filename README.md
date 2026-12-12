@@ -108,8 +108,10 @@ Users can create one split rule per active Wallet or Beneficiary at
 `/split-rules`. Rules support fixed NGN minor-unit amounts or percentages of the
 original confirmed salary payment, priorities from 1 to 10, draft creation,
 explicit activation, pausing, resuming, editing, and soft deletion. The API
-orders rules by priority and creation time. This slice manages configuration
-only; rule execution and financial eligibility checks remain part of later work.
+orders rules by priority and creation time. Confirmed pay-ins automatically
+evaluate active rules; internal Wallet allocations are posted to the ledger.
+Beneficiary rules are recorded as skipped until transfer-provider support is
+implemented.
 
 ## Split allocation preview
 
@@ -117,9 +119,11 @@ only; rule execution and financial eligibility checks remain part of later work.
 projection of active rules for one confirmed salary pay-in. Percentage rules
 use the original pay-in amount and round down to whole minor units; rules run
 in priority order, and a rule that cannot be fully funded is skipped while
-later rules are still evaluated. This preview treats the full pay-in amount as
-unallocated because execution and ledger records are not implemented yet; it
-does not initiate transfers or change balances.
+later rules are still evaluated. Available funds include previously unallocated
+salary-account balance, and the preview applies financial-eligibility and
+provider-availability restrictions. Previewing is read-only. Once a pay-in has
+been executed, its recorded result is available from
+`/salary-account/payins/{payin_id}/split-execution`.
 
 ## Ledger
 
@@ -127,7 +131,8 @@ Each confirmed salary pay-in is recorded as a balanced double-entry ledger
 transaction: a debit to the Paystack clearing asset account and a credit to the
 user's salary liability account. The receipt and ledger entries commit
 atomically, and existing receipts are backfilled by the migration. Ledger
-balances and split allocation postings are not exposed or implemented yet.
+postings also record internal Wallet allocations; Beneficiary transfers and
+balance endpoints are not implemented yet.
 
 ## Architecture
 

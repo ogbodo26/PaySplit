@@ -11,7 +11,10 @@ PreviewStatus = Literal[
     "skipped_insufficient_funds",
     "skipped_destination_unavailable",
     "skipped_rounded_to_zero",
+    "skipped_provider_unavailable",
+    "skipped_financial_eligibility",
 ]
+ExecutionBlockReason = Literal["provider_unavailable", "financial_eligibility_required"]
 
 
 @dataclass(frozen=True)
@@ -28,6 +31,7 @@ class AllocationRuleInput:
     priority: int
     created_at: datetime
     destination_available: bool
+    execution_block_reason: ExecutionBlockReason | None = None
 
 
 @dataclass(frozen=True)
@@ -69,19 +73,30 @@ def _requested_amount(rule: AllocationRuleInput, salary_amount_minor: int) -> in
 def calculate_split_preview(
     salary_amount_minor: int,
     rules: list[AllocationRuleInput],
+    *,
+    available_amount_minor: int | None = None,
 ) -> SplitAllocationPreview:
     """Plan priority-ordered allocations without changing financial records."""
     if salary_amount_minor <= 0:
         raise ValueError("Salary amount must be positive")
 
-    remaining_amount_minor = salary_amount_minor
+    remaining_amount_minor = (
+        salary_amount_minor
+        if available_amount_minor is None
+        else available_amount_minor
+    )
+    if remaining_amount_minor < 0:
+        raise ValueError("Available amount cannot be negative")
     planned_amount_minor = 0
     allocations: list[PlannedAllocation] = []
     for rule in sorted(rules, key=lambda item: (item.priority, item.created_at, str(item.id))):
         requested_amount_minor = _requested_amount(rule, salary_amount_minor)
         available_before_minor = remaining_amount_minor
 
-        if not rule.destination_available:
+        if rule.execution_block_reason == "financial_eligibility_required":
+            status: PreviewStatus = "skipped_financial_eligibility"
+            planned_for_rule = 0
+        elif not rule.destination_available:
             status: PreviewStatus = "skipped_destination_unavailable"
             planned_for_rule = 0
         elif requested_amount_minor == 0:
@@ -89,6 +104,9 @@ def calculate_split_preview(
             planned_for_rule = 0
         elif requested_amount_minor > available_before_minor:
             status = "skipped_insufficient_funds"
+            planned_for_rule = 0
+        elif rule.execution_block_reason == "provider_unavailable":
+            status = "skipped_provider_unavailable"
             planned_for_rule = 0
         else:
             status = "planned"

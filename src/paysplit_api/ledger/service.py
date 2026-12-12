@@ -1,10 +1,34 @@
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from paysplit_api.ledger.models import LedgerAccount, LedgerEntry, LedgerTransaction
 from paysplit_api.salary.models import SalaryAccount, SalaryPayin
 
 PAYSTACK_CLEARING_ACCOUNT_CODE = "provider:paystack:clearing:NGN"
+
+
+def ledger_account_balance(db: Session, account: LedgerAccount) -> int:
+    credits = db.scalar(
+        select(func.coalesce(func.sum(LedgerEntry.amount_minor), 0)).where(
+            LedgerEntry.ledger_account_id == account.id,
+            LedgerEntry.side == "credit",
+        )
+    )
+    debits = db.scalar(
+        select(func.coalesce(func.sum(LedgerEntry.amount_minor), 0)).where(
+            LedgerEntry.ledger_account_id == account.id,
+            LedgerEntry.side == "debit",
+        )
+    )
+    if account.account_type == "asset":
+        balance = debits - credits
+    elif account.account_type == "liability":
+        balance = credits - debits
+    else:
+        raise RuntimeError(f"Unsupported ledger account type: {account.account_type}")
+    if balance < 0:
+        raise RuntimeError("Ledger account has a negative balance")
+    return balance
 
 
 def post_salary_payin(db: Session, payin: SalaryPayin) -> LedgerTransaction:
