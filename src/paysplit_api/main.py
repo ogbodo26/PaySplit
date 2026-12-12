@@ -2,6 +2,8 @@ from fastapi import FastAPI
 
 from paysplit_api.auth.router import router as auth_router
 from paysplit_api.health import router as health_router
+from paysplit_api.kyc.router import router as kyc_router
+from paysplit_api.profile.router import router as profile_router
 
 app = FastAPI(
     title="PaySplit API",
@@ -9,4 +11,6 @@ app = FastAPI(
     description="Backend API for PaySplit salary allocation.",
 )
 app.include_router(auth_router)
+app.include_router(profile_router)
+app.include_router(kyc_router)
 app.include_router(health_router)

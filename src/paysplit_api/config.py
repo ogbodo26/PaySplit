@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import PostgresDsn, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -16,6 +17,13 @@ class Settings(BaseSettings):
     email_from_address: str = "noreply@paysplit.local"
     frontend_base_url: str = "http://localhost:3000"
     rate_limit_secret: SecretStr = SecretStr("local-development-only-rate-limit-secret")
+    dojah_base_url: Literal["https://sandbox.dojah.io", "https://api.dojah.io"] = (
+        "https://sandbox.dojah.io"
+    )
+    dojah_app_id: str | None = None
+    dojah_secret_key: SecretStr | None = None
+    dojah_webhook_secret: SecretStr | None = None
+    dojah_widget_id: str | None = None
 
     model_config = SettingsConfigDict(
         env_file=".env",
