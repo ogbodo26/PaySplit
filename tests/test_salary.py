@@ -18,6 +18,7 @@ from paysplit_api.config import Settings
 from paysplit_api.database import Base, get_db
 from paysplit_api.kyc.models import KycVerification
 from paysplit_api.kyc.providers.base import VerificationStatus
+from paysplit_api.ledger.models import LedgerAccount, LedgerEntry, LedgerTransaction
 from paysplit_api.main import app
 from paysplit_api.salary.models import SalaryAccount, SalaryPayin
 from paysplit_api.salary.providers.base import ProviderPayin, ProviderSalaryAccount
@@ -229,6 +230,43 @@ async def test_paystack_webhook_records_each_provider_reference_once(
 
     with session_factory() as db:
         assert db.scalar(select(func.count()).select_from(SalaryPayin)) == 1
+        assert db.scalar(select(func.count()).select_from(LedgerTransaction)) == 1
+        ledger_transaction = db.scalar(select(LedgerTransaction))
+        assert ledger_transaction is not None
+        entries = list(
+            db.scalars(
+                select(LedgerEntry).where(
+                    LedgerEntry.ledger_transaction_id == ledger_transaction.id,
+                )
+            )
+        )
+        assert len(entries) == 2
+        assert sum(entry.amount_minor for entry in entries if entry.side == "debit") == (
+            12_505_000
+        )
+        assert sum(entry.amount_minor for entry in entries if entry.side == "credit") == (
+            12_505_000
+        )
+        clearing_account = db.scalar(
+            select(LedgerAccount).where(
+                LedgerAccount.code == "provider:paystack:clearing:NGN",
+            )
+        )
+        assert clearing_account is not None
+        assert clearing_account.account_type == "asset"
+        accounts_by_id = {
+            account.id: account for account in db.scalars(select(LedgerAccount))
+        }
+        assert any(
+            entry.side == "debit"
+            and accounts_by_id[entry.ledger_account_id].account_type == "asset"
+            for entry in entries
+        )
+        assert any(
+            entry.side == "credit"
+            and accounts_by_id[entry.ledger_account_id].account_type == "liability"
+            for entry in entries
+        )
 
     history = await client.get("/salary-account/payins", headers=auth_headers)
     assert history.status_code == 200
