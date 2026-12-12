@@ -1,0 +1,1 @@
+"""Beneficiary transfer-provider interfaces."""

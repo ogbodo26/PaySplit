@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 from paysplit_api.split_execution.models import ExecutionItemStatus, ExecutionStatus
 from paysplit_api.split_rules.models import DestinationType
+from paysplit_api.transfers.models import BeneficiaryTransferStatus
 
 
 class PlannedAllocationResponse(BaseModel):
@@ -51,6 +52,8 @@ class SplitExecutionItemResponse(BaseModel):
     status: ExecutionItemStatus
     reason: str | None
     ledger_transaction_id: UUID | None
+    transfer_status: BeneficiaryTransferStatus | None
+    transfer_reference: str | None
 
 
 class SplitExecutionResponse(BaseModel):

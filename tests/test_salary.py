@@ -30,6 +30,8 @@ from paysplit_api.salary.providers.paystack import (
 )
 from paysplit_api.split_execution.models import SplitExecution, SplitExecutionItem
 from paysplit_api.split_rules.models import SplitRule
+from paysplit_api.transfers.models import BeneficiaryTransfer
+from paysplit_api.transfers.providers.base import ProviderTransfer, ProviderTransferEvent
 
 
 class StubSalaryProvider:
@@ -37,6 +39,7 @@ class StubSalaryProvider:
         self.provision_calls = 0
         self.payin: ProviderPayin | None = None
         self.parse_calls = 0
+        self.transfer_event: ProviderTransferEvent | None = None
 
     def provision_salary_account(
         self,
@@ -62,6 +65,35 @@ class StubSalaryProvider:
     ) -> ProviderPayin | None:
         self.parse_calls += 1
         return self.payin
+
+    def create_transfer_recipient(
+        self,
+        *,
+        name: str,
+        bank_code: str,
+        account_number: str,
+    ) -> str:
+        return "RCP_stub"
+
+    def initiate_transfer(
+        self,
+        *,
+        amount_minor: int,
+        recipient_code: str,
+        reference: str,
+        reason: str,
+    ) -> ProviderTransfer:
+        raise NotImplementedError
+
+    def verify_transfer(self, reference: str) -> ProviderTransfer | None:
+        return None
+
+    def parse_transfer_webhook(
+        self,
+        raw_body: bytes,
+        signature: str | None,
+    ) -> ProviderTransferEvent | None:
+        return self.transfer_event
 
 
 @pytest.fixture
@@ -299,7 +331,7 @@ async def test_paystack_webhook_records_each_provider_reference_once(
 
 
 @pytest.mark.anyio
-async def test_confirmed_payin_allocates_wallet_rules_once_and_skips_beneficiary_transfer(
+async def test_confirmed_payin_allocates_wallets_and_queues_beneficiary_transfer(
     client: AsyncClient,
     auth_headers: dict[str, str],
     session_factory: sessionmaker[Session],
@@ -407,10 +439,10 @@ async def test_confirmed_payin_allocates_wallet_rules_once_and_skips_beneficiary
             select(SplitExecution).where(SplitExecution.salary_payin_id == payin.id)
         )
         assert execution is not None
-        assert execution.status == "partially_completed"
+        assert execution.status == "pending"
         assert execution.total_wallet_allocated_minor == 9_000
-        assert execution.total_beneficiary_allocated_minor == 0
-        assert execution.remaining_amount_minor == 11_000
+        assert execution.total_beneficiary_allocated_minor == 1_000
+        assert execution.remaining_amount_minor == 10_000
         items = list(
             db.scalars(
                 select(SplitExecutionItem)
@@ -419,13 +451,17 @@ async def test_confirmed_payin_allocates_wallet_rules_once_and_skips_beneficiary
             )
         )
         assert [item.status for item in items] == [
-            "skipped_provider_unavailable",
+            "transfer_queued",
             "allocated",
             "allocated",
         ]
-        assert [item.actual_amount_minor for item in items] == [0, 5_000, 4_000]
+        assert [item.actual_amount_minor for item in items] == [1_000, 5_000, 4_000]
+        transfer = db.scalar(select(BeneficiaryTransfer))
+        assert transfer is not None
+        assert transfer.status == "queued"
+        assert transfer.reference.startswith("ps-")
         assert db.scalar(select(func.count()).select_from(SplitExecution)) == 1
-        assert db.scalar(select(func.count()).select_from(LedgerTransaction)) == 3
+        assert db.scalar(select(func.count()).select_from(LedgerTransaction)) == 4
 
         salary_ledger_account = db.scalar(
             select(LedgerAccount).where(
@@ -445,7 +481,7 @@ async def test_confirmed_payin_allocates_wallet_rules_once_and_skips_beneficiary
                 LedgerEntry.side == "debit",
             )
         )
-        assert salary_credits - salary_debits == 11_000
+        assert salary_credits - salary_debits == 10_000
         for ledger_transaction in db.scalars(select(LedgerTransaction)):
             entries = list(
                 db.scalars(
@@ -466,12 +502,106 @@ async def test_confirmed_payin_allocates_wallet_rules_once_and_skips_beneficiary
     )
     assert execution_view.status_code == 200
     assert execution_view.json()["total_wallet_allocated_minor"] == 9_000
+    assert execution_view.json()["allocations"][0]["transfer_status"] == "queued"
     assert (
         await client.get(
             f"/salary-account/payins/{payin_id}/split-preview",
             headers=auth_headers,
         )
     ).status_code == 409
+
+
+@pytest.mark.anyio
+async def test_paystack_transfer_webhook_settles_a_queued_beneficiary(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session_factory: sessionmaker[Session],
+    provider: StubSalaryProvider,
+) -> None:
+    with session_factory() as db:
+        user = db.scalar(select(User).where(User.email == "ari.salary@example.com"))
+        assert user is not None
+        account = SalaryAccount(
+            user_id=user.id,
+            provider_customer_code="CUS_paystack_customer",
+            account_number="9930000737",
+            account_name="Ari User",
+            bank_name="Paystack-Titan",
+        )
+        beneficiary = Beneficiary(
+            user_id=user.id,
+            name="Rent",
+            category="Housing",
+            bank_name="Example Bank",
+            bank_code="058",
+            account_number="1234567890",
+        )
+        db.add_all(
+            [
+                account,
+                beneficiary,
+                KycVerification(
+                    user_id=user.id,
+                    document_type="bvn",
+                    status=VerificationStatus.APPROVED.value,
+                    provider_reference="kyc-transfer-webhook",
+                ),
+            ]
+        )
+        db.flush()
+        db.add(
+            SplitRule(
+                user_id=user.id,
+                name="Rent",
+                destination_type="beneficiary",
+                beneficiary_id=beneficiary.id,
+                allocation_method="fixed_amount",
+                amount_minor=3_000,
+                priority=1,
+                status="active",
+            )
+        )
+        db.commit()
+
+    provider.payin = ProviderPayin(
+        customer_code="CUS_paystack_customer",
+        reference="salary-reference-transfer-webhook",
+        amount_minor=10_000,
+        currency="NGN",
+    )
+    payin_response = await client.post(
+        "/webhooks/paystack",
+        content=b"{}",
+        headers={"x-paystack-signature": "stub"},
+    )
+    assert payin_response.status_code == 204
+    with session_factory() as db:
+        transfer = db.scalar(select(BeneficiaryTransfer))
+        assert transfer is not None and transfer.status == "queued"
+        reference = transfer.reference
+
+    provider.transfer_event = ProviderTransferEvent(reference=reference, status="success")
+    transfer_response = await client.post(
+        "/webhooks/paystack",
+        content=b"{}",
+        headers={"x-paystack-signature": "stub"},
+    )
+    assert transfer_response.status_code == 204
+    with session_factory() as db:
+        transfer = db.scalar(select(BeneficiaryTransfer))
+        item = db.scalar(select(SplitExecutionItem))
+        execution = db.scalar(select(SplitExecution))
+        assert transfer is not None and transfer.status == "succeeded"
+        assert item is not None and item.status == "transferred"
+        assert execution is not None and execution.status == "completed"
+
+    payins = await client.get("/salary-account/payins", headers=auth_headers)
+    execution_view = await client.get(
+        f"/salary-account/payins/{payins.json()[0]['id']}/split-execution",
+        headers=auth_headers,
+    )
+    assert execution_view.status_code == 200
+    assert execution_view.json()["allocations"][0]["transfer_status"] == "succeeded"
 
 
 def test_paystack_creates_a_customer_and_dedicated_account() -> None:

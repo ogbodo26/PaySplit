@@ -1,4 +1,4 @@
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -16,6 +16,7 @@ from paysplit_api.split_execution.calculator import (
 )
 from paysplit_api.split_execution.models import SplitExecution, SplitExecutionItem
 from paysplit_api.split_rules.models import SplitRule
+from paysplit_api.transfers.service import queue_beneficiary_transfer
 
 
 def _salary_balance(db: Session, ledger_account_id: UUID) -> int:
@@ -102,9 +103,7 @@ def _item_reason(status: str) -> str | None:
 
 def _item_status(plan: PlannedAllocation) -> str:
     if plan.status == "planned":
-        if plan.destination_type != "wallet":
-            raise RuntimeError("Non-Wallet destination was unexpectedly planned for allocation")
-        return "allocated"
+        return "allocated" if plan.destination_type == "wallet" else "transfer_queued"
     return plan.status
 
 
@@ -183,8 +182,6 @@ def execute_confirmed_salary_payin(
         block_reason = (
             "financial_eligibility_required"
             if not eligible
-            else "provider_unavailable"
-            if rule.destination_type == "beneficiary"
             else None
         )
         candidates.append(
@@ -212,10 +209,12 @@ def execute_confirmed_salary_payin(
         available_amount_minor=starting_available_minor,
     )
     item_statuses = [_item_status(allocation) for allocation in plan.allocations]
-    allocated_count = item_statuses.count("allocated")
-    if not item_statuses or allocated_count == len(item_statuses):
+    successful_count = sum(status in ("allocated", "transfer_queued") for status in item_statuses)
+    if "transfer_queued" in item_statuses:
+        execution_status = "pending"
+    elif not item_statuses or successful_count == len(item_statuses):
         execution_status = "completed"
-    elif allocated_count:
+    elif successful_count:
         execution_status = "partially_completed"
     else:
         execution_status = "failed"
@@ -228,8 +227,16 @@ def execute_confirmed_salary_payin(
         status=execution_status,
         salary_amount_minor=payin.amount_minor,
         starting_available_minor=starting_available_minor,
-        total_wallet_allocated_minor=plan.total_planned_amount_minor,
-        total_beneficiary_allocated_minor=0,
+        total_wallet_allocated_minor=sum(
+            allocation.planned_amount_minor
+            for allocation in plan.allocations
+            if allocation.destination_type == "wallet" and allocation.status == "planned"
+        ),
+        total_beneficiary_allocated_minor=sum(
+            allocation.planned_amount_minor
+            for allocation in plan.allocations
+            if allocation.destination_type == "beneficiary" and allocation.status == "planned"
+        ),
         remaining_amount_minor=plan.remaining_amount_minor,
         created_at=utc_now(),
     )
@@ -242,9 +249,12 @@ def execute_confirmed_salary_payin(
         destination = candidate_destinations[rule.id]
         item_status = _item_status(allocation)
         actual_amount_minor = (
-            allocation.planned_amount_minor if item_status == "allocated" else 0
+            allocation.planned_amount_minor
+            if item_status in ("allocated", "transfer_queued")
+            else 0
         )
         item = SplitExecutionItem(
+            id=uuid4(),
             execution_id=execution.id,
             rule_id=rule.id,
             rule_name=rule.name,
@@ -269,6 +279,17 @@ def execute_confirmed_salary_payin(
                 salary_ledger_account,
                 destination,
                 actual_amount_minor,
+            )
+        elif item_status == "transfer_queued":
+            if not isinstance(destination, Beneficiary):
+                raise RuntimeError("Beneficiary transfer points at a non-Beneficiary destination")
+            queue_beneficiary_transfer(
+                db,
+                user_id=salary_account.user_id,
+                item=item,
+                beneficiary=destination,
+                salary_ledger_account=salary_ledger_account,
+                amount_minor=actual_amount_minor,
             )
         db.add(item)
 
