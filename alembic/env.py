@@ -3,15 +3,15 @@ from logging.config import fileConfig
 from sqlalchemy import create_engine, pool
 
 from alembic import context
+from paysplit_api.auth.models import User
 from paysplit_api.config import get_settings
-from paysplit_api.database import Base
 
 config = context.config
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-target_metadata = Base.metadata
+target_metadata = User.metadata
 database_url = str(get_settings().database_url)
 
 

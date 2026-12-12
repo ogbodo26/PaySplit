@@ -1,18 +1,45 @@
 from functools import lru_cache
 
-from pydantic import PostgresDsn
+from pydantic import PostgresDsn, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     database_url: PostgresDsn = "postgresql+psycopg://paysplit:paysplit@localhost:5432/paysplit"
     app_env: str = "development"
+    smtp_host: str = "localhost"
+    smtp_port: int = 1025
+    smtp_starttls: bool = False
+    smtp_use_ssl: bool = False
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    email_from_address: str = "noreply@paysplit.local"
+    frontend_base_url: str = "http://localhost:3000"
+    rate_limit_secret: SecretStr = SecretStr("local-development-only-rate-limit-secret")
 
     model_config = SettingsConfigDict(
         env_file=".env",
         env_ignore_empty=True,
         extra="ignore",
     )
+
+    @model_validator(mode="after")
+    def validate_smtp_security(self) -> "Settings":
+        if self.smtp_starttls and self.smtp_use_ssl:
+            raise ValueError("Configure either SMTP STARTTLS or SMTP SSL, not both")
+        if bool(self.smtp_username) != bool(self.smtp_password):
+            raise ValueError("Configure both SMTP username and password, or neither")
+        if self.app_env != "development" and not (self.smtp_starttls or self.smtp_use_ssl):
+            raise ValueError("SMTP TLS is required outside development")
+        rate_limit_secret = self.rate_limit_secret.get_secret_value()
+        if self.app_env != "development" and (
+            rate_limit_secret == "local-development-only-rate-limit-secret"
+            or len(rate_limit_secret) < 32
+        ):
+            raise ValueError("Production requires a unique rate-limit secret of at least 32 chars")
+        if self.app_env != "development" and not self.frontend_base_url.startswith("https://"):
+            raise ValueError("Production frontend base URL must use HTTPS")
+        return self
 
 
 @lru_cache
