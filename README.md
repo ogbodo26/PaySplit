@@ -102,6 +102,15 @@ expose only their last four digits. Deleting a Wallet or Beneficiary archives it
 rather than removing the row, preserving references for future transaction
 history.
 
+## Split rules
+
+Users can create one split rule per active Wallet or Beneficiary at
+`/split-rules`. Rules support fixed NGN minor-unit amounts or percentages of the
+original confirmed salary payment, priorities from 1 to 10, draft creation,
+explicit activation, pausing, resuming, editing, and soft deletion. The API
+orders rules by priority and creation time. This slice manages configuration
+only; rule execution and financial eligibility checks remain part of later work.
+
 ## Architecture
 
 The API uses FastAPI, SQLAlchemy, Alembic, and PostgreSQL. Runtime settings are
