@@ -14,6 +14,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from paysplit_api.audit.models import AuditEvent
 from paysplit_api.auth.models import AuthSession, User
 from paysplit_api.auth.security import hash_token
 from paysplit_api.config import Settings
@@ -32,6 +33,7 @@ from paysplit_api.kyc.providers.dojah import (
     get_verification_provider,
 )
 from paysplit_api.main import app
+from paysplit_api.notifications.models import Notification
 
 
 class StubProvider:
@@ -281,6 +283,22 @@ async def test_webhook_refresh_uses_provider_result_and_keeps_terminal_status(
         verification = db.get(KycVerification, UUID(verification_id))
         assert verification is not None
         assert verification.status == VerificationStatus.APPROVED.value
+        result_notifications = list(
+            db.scalars(
+                select(Notification).where(
+                    Notification.event_type == "verification_result",
+                )
+            )
+        )
+        assert len(result_notifications) == 1
+        status_events = list(
+            db.scalars(
+                select(AuditEvent).where(
+                    AuditEvent.action == "verification_status_changed",
+                )
+            )
+        )
+        assert len(status_events) == 1
 
 
 def _configured_provider(

@@ -8,6 +8,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from paysplit_api.audit.service import record_audit_event
 from paysplit_api.auth.dependencies import (
     get_current_session,
     get_current_user,
@@ -39,6 +40,7 @@ from paysplit_api.email_delivery import (
     EmailSender,
     get_email_sender,
 )
+from paysplit_api.notifications.service import enqueue_notification
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["authentication"])
@@ -267,12 +269,33 @@ def login(
 
     access_token = create_token()
     expires_at = datetime.now(UTC) + SESSION_TTL
-    db.add(
-        AuthSession(
-            user_id=user.id,
-            token_hash=hash_token(access_token),
-            expires_at=expires_at,
-        )
+    auth_session = AuthSession(
+        user_id=user.id,
+        token_hash=hash_token(access_token),
+        expires_at=expires_at,
+    )
+    db.add(auth_session)
+    db.flush()
+    record_audit_event(
+        db,
+        user_id=user.id,
+        actor_type="user",
+        actor_user_id=user.id,
+        action="login_succeeded",
+        entity_type="auth_session",
+        entity_id=auth_session.id,
+    )
+    enqueue_notification(
+        db,
+        user_id=user.id,
+        event_type="login_alert",
+        event_key=f"login:{auth_session.id}",
+        title="New PaySplit sign-in",
+        message=(
+            "A new sign-in to your PaySplit account was recorded. "
+            "If this was not you, reset your password."
+        ),
+        mandatory=True,
     )
     db.commit()
     return SessionResponse(

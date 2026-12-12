@@ -6,10 +6,16 @@ from uuid import UUID, uuid4
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from paysplit_api.audit.service import record_audit_event
 from paysplit_api.auth.models import utc_now
 from paysplit_api.destinations.models import Beneficiary
 from paysplit_api.ledger.models import LedgerAccount, LedgerEntry, LedgerTransaction
 from paysplit_api.ledger.service import PAYSTACK_CLEARING_ACCOUNT_CODE
+from paysplit_api.notifications.service import (
+    enqueue_split_execution_result,
+    enqueue_transfer_result,
+    enqueue_transfer_retry_alert,
+)
 from paysplit_api.salary.models import SalaryAccount
 from paysplit_api.salary.providers.paystack import (
     PaystackNotConfigured,
@@ -243,6 +249,27 @@ def _retry_transfer(
         transfer.next_attempt_at = utc_now() + timedelta(seconds=delay)
         transfer.lease_expires_at = None
         transfer.updated_at = utc_now()
+        item = _transfer_item(db, transfer)
+        execution = db.get(SplitExecution, item.execution_id)
+        if execution is None:
+            raise RuntimeError("Beneficiary transfer execution no longer exists")
+        record_audit_event(
+            db,
+            user_id=execution.user_id,
+            actor_type="system",
+            action="beneficiary_transfer_retry_scheduled",
+            entity_type="beneficiary_transfer",
+            entity_id=transfer.id,
+            details={
+                "status": transfer.status,
+                "attempt_count": transfer.attempt_count,
+            },
+        )
+        enqueue_transfer_retry_alert(
+            db,
+            user_id=execution.user_id,
+            transfer_id=transfer.id,
+        )
         db.commit()
 
 
@@ -279,10 +306,14 @@ def _apply_provider_status_in_session(
     )
     if transfer is None:
         raise RuntimeError("Beneficiary transfer no longer exists")
+    previous_status = transfer.status
     if transfer_code is not None:
         transfer.provider_transfer_code = transfer_code
     if transfer.status in ("succeeded", "failed", "reversed"):
-        if transfer.status == status or status in ("pending", "otp"):
+        same_terminal_status = transfer.status == status or (
+            transfer.status == "succeeded" and status == "success"
+        )
+        if same_terminal_status or status in ("pending", "otp"):
             transfer.lease_expires_at = None
             return
         if transfer.status == "succeeded" and status == "reversed":
@@ -292,6 +323,7 @@ def _apply_provider_status_in_session(
             transfer.resolved_at = utc_now()
             transfer.lease_expires_at = None
             transfer.updated_at = utc_now()
+            _record_transfer_status_change(db, transfer, previous_status)
             return
         raise RuntimeError(
             f"Conflicting terminal Paystack transfer status: {transfer.status} -> {status}"
@@ -322,6 +354,7 @@ def _apply_provider_status_in_session(
         )
         if execution is not None:
             _refresh_execution_status(db, execution)
+        _record_transfer_status_change(db, transfer, previous_status)
         return
 
     if status == "success":
@@ -338,6 +371,7 @@ def _apply_provider_status_in_session(
         if execution is None:
             raise RuntimeError("Beneficiary transfer execution no longer exists")
         _refresh_execution_status(db, execution)
+        _record_transfer_status_change(db, transfer, previous_status)
         return
 
     if status in ("failed", "reversed"):
@@ -352,6 +386,7 @@ def _apply_provider_status_in_session(
         transfer.resolved_at = utc_now()
         transfer.lease_expires_at = None
         transfer.updated_at = utc_now()
+        _record_transfer_status_change(db, transfer, previous_status)
         return
 
     raise RuntimeError(f"Unsupported Paystack transfer status: {status}")
@@ -524,6 +559,7 @@ def _post_ledger_transaction(
 
 
 def _refresh_execution_status(db: Session, execution: SplitExecution) -> None:
+    previous_status = execution.status
     db.flush()
     statuses = list(
         db.scalars(
@@ -542,3 +578,60 @@ def _refresh_execution_status(db: Session, execution: SplitExecution) -> None:
             execution.status = "partially_completed"
         else:
             execution.status = "failed"
+    if execution.status != previous_status:
+        record_audit_event(
+            db,
+            user_id=execution.user_id,
+            actor_type="system",
+            action="split_execution_status_changed",
+            entity_type="split_execution",
+            entity_id=execution.id,
+            details={
+                "previous_status": previous_status,
+                "new_status": execution.status,
+            },
+        )
+        if execution.status != "pending":
+            enqueue_split_execution_result(
+                db,
+                user_id=execution.user_id,
+                execution_id=execution.id,
+                execution_status=execution.status,
+            )
+
+
+def _record_transfer_status_change(
+    db: Session,
+    transfer: BeneficiaryTransfer,
+    previous_status: str,
+) -> None:
+    if transfer.status == previous_status:
+        return
+    item = _transfer_item(db, transfer)
+    execution = db.get(SplitExecution, item.execution_id)
+    if execution is None:
+        raise RuntimeError("Beneficiary transfer execution no longer exists")
+    record_audit_event(
+        db,
+        user_id=execution.user_id,
+        actor_type="system",
+        action="beneficiary_transfer_status_changed",
+        entity_type="beneficiary_transfer",
+        entity_id=transfer.id,
+        details={
+            "previous_status": previous_status,
+            "new_status": transfer.status,
+            "amount_minor": transfer.amount_minor,
+        },
+    )
+    if transfer.status in ("succeeded", "failed", "reversed"):
+        enqueue_transfer_result(
+            db,
+            user_id=execution.user_id,
+            transfer_id=transfer.id,
+            status=transfer.status,
+            reference=transfer.reference,
+            amount_minor=transfer.amount_minor,
+            currency=execution.currency,
+            receipt_transaction_id=transfer.settlement_ledger_transaction_id,
+        )

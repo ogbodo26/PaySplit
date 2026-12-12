@@ -156,6 +156,24 @@ inclusive `start_date` and `end_date` query parameters and include debit,
 credit, and internal-movement totals. Exports are limited to 10,000
 transactions per request and use private, non-cacheable responses.
 
+## Audit and notifications
+
+The API records audit events for successful sign-ins, verification changes,
+salary receipts, split-rule changes, split executions, and beneficiary-transfer
+status changes. Audit details omit passwords, identity numbers, bank-account
+numbers, and raw provider responses. Users can read their in-app notices at
+`GET /notifications`, filter unread notices with `unread_only=true`, and mark
+one read with `POST /notifications/{notification_id}/read`.
+
+`GET /notification-preferences` and `PUT /notification-preferences` manage the
+optional split-execution email and in-app notices. Security, verification, and
+financial service notices remain enabled regardless of these optional
+preferences. Events are deduplicated by user and event key; pending email is
+delivered by a retrying outbox worker. Run
+`python -m paysplit_api.notifications.worker` as a separate process alongside
+the API and transfer worker. Scheduled-split and monthly-summary notices are
+not enabled because those features are outside the current product scope.
+
 ## Ledger
 
 Each confirmed salary pay-in is recorded as a balanced double-entry ledger

@@ -6,6 +6,7 @@ from paysplit_api.financial_eligibility import router as financial_eligibility_r
 from paysplit_api.health import router as health_router
 from paysplit_api.history.router import router as history_router
 from paysplit_api.kyc.router import router as kyc_router
+from paysplit_api.notifications.router import router as notifications_router
 from paysplit_api.profile.router import router as profile_router
 from paysplit_api.salary.router import router as salary_router
 from paysplit_api.split_execution.router import router as split_execution_router
@@ -25,4 +26,5 @@ app.include_router(salary_router)
 app.include_router(split_rules_router)
 app.include_router(split_execution_router)
 app.include_router(history_router)
+app.include_router(notifications_router)
 app.include_router(health_router)
