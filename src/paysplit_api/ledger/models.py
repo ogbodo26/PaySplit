@@ -26,6 +26,7 @@ class LedgerAccount(Base):
         ),
         CheckConstraint("currency = 'NGN'", name="ck_ledger_accounts_currency"),
         UniqueConstraint("salary_account_id", name="uq_ledger_accounts_salary_account"),
+        UniqueConstraint("wallet_id", name="uq_ledger_accounts_wallet"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
@@ -36,6 +37,7 @@ class LedgerAccount(Base):
     salary_account_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("salary_accounts.id")
     )
+    wallet_id: Mapped[UUID | None] = mapped_column(ForeignKey("wallets.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
@@ -47,9 +49,9 @@ class LedgerTransaction(Base):
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
-    salary_payin_id: Mapped[UUID] = mapped_column(
+    salary_payin_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("salary_payins.id"),
-        nullable=False,
+        nullable=True,
     )
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="NGN")
     posted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

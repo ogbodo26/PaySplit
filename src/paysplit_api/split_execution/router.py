@@ -9,13 +9,19 @@ from paysplit_api.auth.dependencies import get_current_user
 from paysplit_api.auth.models import User
 from paysplit_api.database import get_db
 from paysplit_api.destinations.models import Beneficiary, Wallet
+from paysplit_api.financial_eligibility import evaluate_financial_eligibility
+from paysplit_api.ledger.models import LedgerAccount
+from paysplit_api.ledger.service import ledger_account_balance
 from paysplit_api.salary.models import SalaryAccount, SalaryPayin
 from paysplit_api.split_execution.calculator import (
     AllocationRuleInput,
     calculate_split_preview,
 )
+from paysplit_api.split_execution.models import SplitExecution, SplitExecutionItem
 from paysplit_api.split_execution.schemas import (
     PlannedAllocationResponse,
+    SplitExecutionItemResponse,
+    SplitExecutionResponse,
     SplitPreviewResponse,
 )
 from paysplit_api.split_rules.models import SplitRule
@@ -45,6 +51,26 @@ def preview_salary_split(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Salary pay-in not found",
         )
+    existing_execution_id = db.scalar(
+        select(SplitExecution.id).where(SplitExecution.salary_payin_id == payin_id)
+    )
+    if existing_execution_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This pay-in already has an execution; retrieve its execution details",
+        )
+    salary_ledger_account = db.scalar(
+        select(LedgerAccount).where(
+            LedgerAccount.salary_account_id == payin.salary_account_id,
+        )
+    )
+    if salary_ledger_account is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Salary pay-in has no ledger posting",
+        )
+    available_amount_minor = ledger_account_balance(db, salary_ledger_account)
+    eligible = evaluate_financial_eligibility(db, user.id).eligible
 
     rules = list(
         db.scalars(
@@ -90,6 +116,13 @@ def preview_salary_split(
             raise RuntimeError(
                 "Active split rule destination is missing or belongs to another user"
             )
+        block_reason = (
+            "financial_eligibility_required"
+            if not eligible
+            else "provider_unavailable"
+            if rule.destination_type == "beneficiary"
+            else None
+        )
         candidates.append(
             AllocationRuleInput(
                 id=rule.id,
@@ -103,13 +136,16 @@ def preview_salary_split(
                 percentage=rule.percentage,
                 priority=rule.priority,
                 created_at=rule.created_at,
-                destination_available=(
-                    destination.archived_at is None
-                ),
+                destination_available=destination.archived_at is None,
+                execution_block_reason=block_reason,
             )
         )
 
-    preview = calculate_split_preview(payin.amount_minor, candidates)
+    preview = calculate_split_preview(
+        payin.amount_minor,
+        candidates,
+        available_amount_minor=available_amount_minor,
+    )
     return SplitPreviewResponse(
         salary_payin_id=payin.id,
         currency=payin.currency,
@@ -132,4 +168,66 @@ def preview_salary_split(
             )
             for allocation in preview.allocations
         ],
+    )
+
+
+@router.get(
+    "/salary-account/payins/{payin_id}/split-execution",
+    response_model=SplitExecutionResponse,
+)
+def get_salary_split_execution(
+    payin_id: UUID,
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> SplitExecutionResponse:
+    execution = db.scalar(
+        select(SplitExecution).where(
+            SplitExecution.salary_payin_id == payin_id,
+            SplitExecution.user_id == user.id,
+        )
+    )
+    if execution is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Split execution not found",
+        )
+    items = db.scalars(
+        select(SplitExecutionItem)
+        .where(SplitExecutionItem.execution_id == execution.id)
+        .order_by(SplitExecutionItem.priority, SplitExecutionItem.created_at)
+    )
+    allocations = []
+    for item in items:
+        destination_id = item.wallet_id or item.beneficiary_id
+        if destination_id is None:
+            raise RuntimeError("Split execution item has no destination")
+        allocations.append(
+            SplitExecutionItemResponse(
+                rule_id=item.rule_id,
+                rule_name=item.rule_name,
+                destination_type=item.destination_type,
+                destination_id=destination_id,
+                destination_name=item.destination_name,
+                destination_category=item.destination_category,
+                priority=item.priority,
+                requested_amount_minor=item.requested_amount_minor,
+                actual_amount_minor=item.actual_amount_minor,
+                status=item.status,
+                reason=item.reason,
+                ledger_transaction_id=item.ledger_transaction_id,
+            )
+        )
+    return SplitExecutionResponse(
+        id=execution.id,
+        salary_payin_id=execution.salary_payin_id,
+        currency=execution.currency,
+        trigger_type=execution.trigger_type,
+        status=execution.status,
+        salary_amount_minor=execution.salary_amount_minor,
+        starting_available_minor=execution.starting_available_minor,
+        total_wallet_allocated_minor=execution.total_wallet_allocated_minor,
+        total_beneficiary_allocated_minor=execution.total_beneficiary_allocated_minor,
+        remaining_amount_minor=execution.remaining_amount_minor,
+        created_at=execution.created_at,
+        allocations=allocations,
     )

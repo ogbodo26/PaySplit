@@ -13,10 +13,14 @@ from paysplit_api.auth.models import AuthSession, User
 from paysplit_api.auth.security import hash_token
 from paysplit_api.database import Base, get_db
 from paysplit_api.destinations.models import Wallet
+from paysplit_api.kyc.models import KycVerification
+from paysplit_api.kyc.providers.base import VerificationStatus
+from paysplit_api.ledger.service import post_salary_payin
 from paysplit_api.main import app
 from paysplit_api.salary.models import SalaryAccount, SalaryPayin
 from paysplit_api.split_execution.calculator import (
     AllocationRuleInput,
+    ExecutionBlockReason,
     calculate_split_preview,
 )
 from paysplit_api.split_rules.models import AllocationMethod, SplitRule
@@ -96,6 +100,7 @@ def rule_input(
     percentage: Decimal | None = None,
     available: bool = True,
     created_at: datetime | None = None,
+    execution_block_reason: ExecutionBlockReason | None = None,
 ) -> AllocationRuleInput:
     return AllocationRuleInput(
         id=uuid4(),
@@ -110,6 +115,7 @@ def rule_input(
         priority=priority,
         created_at=created_at or datetime.now(UTC),
         destination_available=available,
+        execution_block_reason=execution_block_reason,
     )
 
 
@@ -148,6 +154,29 @@ def test_preview_uses_original_payin_and_continues_after_insufficient_funds() ->
     assert preview.remaining_amount_minor == 0
 
 
+def test_preview_uses_original_salary_base_with_existing_available_balance() -> None:
+    fixed = rule_input(priority=1, method="fixed_amount", amount_minor=6_000)
+    percentage = rule_input(
+        priority=2,
+        method="percentage",
+        percentage=Decimal("30"),
+    )
+
+    preview = calculate_split_preview(
+        10_000,
+        [fixed, percentage],
+        available_amount_minor=5_000,
+    )
+
+    assert [item.requested_amount_minor for item in preview.allocations] == [6_000, 3_000]
+    assert [item.status for item in preview.allocations] == [
+        "skipped_insufficient_funds",
+        "planned",
+    ]
+    assert preview.total_planned_amount_minor == 3_000
+    assert preview.remaining_amount_minor == 2_000
+
+
 def test_preview_rounds_percentage_down_and_skips_unavailable_destinations() -> None:
     rounded = rule_input(
         priority=1,
@@ -176,6 +205,21 @@ def test_preview_rounds_percentage_down_and_skips_unavailable_destinations() -> 
     assert preview.remaining_amount_minor == 83
 
 
+def test_preview_prioritizes_financial_eligibility_over_available_funds() -> None:
+    rule = rule_input(
+        priority=1,
+        method="fixed_amount",
+        amount_minor=80,
+        execution_block_reason="financial_eligibility_required",
+    )
+
+    preview = calculate_split_preview(100, [rule], available_amount_minor=1_000)
+
+    assert preview.allocations[0].status == "skipped_financial_eligibility"
+    assert preview.allocations[0].planned_amount_minor == 0
+    assert preview.remaining_amount_minor == 1_000
+
+
 @pytest.mark.anyio
 async def test_preview_is_owner_scoped_read_only_and_uses_active_rules(
     client: AsyncClient,
@@ -196,8 +240,26 @@ async def test_preview_is_owner_scoped_read_only_and_uses_active_rules(
         )
         wallet = Wallet(user_id=user_id, name="Rent", category="Housing")
         draft_wallet = Wallet(user_id=user_id, name="Draft savings", category="Savings")
-        db.add_all([account, wallet, draft_wallet])
+        db.add_all(
+            [
+                account,
+                wallet,
+                draft_wallet,
+                KycVerification(
+                    user_id=user_id,
+                    document_type="bvn",
+                    status=VerificationStatus.APPROVED.value,
+                    provider_reference="kyc-preview-approved",
+                ),
+            ]
+        )
         db.flush()
+        previous_payin = SalaryPayin(
+            salary_account_id=account.id,
+            provider_reference="payin-preview-previous",
+            amount_minor=50_000,
+            received_at=datetime.now(UTC) - timedelta(days=1),
+        )
         payin = SalaryPayin(
             salary_account_id=account.id,
             provider_reference="payin-preview",
@@ -210,7 +272,7 @@ async def test_preview_is_owner_scoped_read_only_and_uses_active_rules(
             destination_type="wallet",
             wallet_id=wallet.id,
             allocation_method="fixed_amount",
-            amount_minor=75_000,
+            amount_minor=125_000,
             priority=1,
             status="active",
         )
@@ -224,7 +286,10 @@ async def test_preview_is_owner_scoped_read_only_and_uses_active_rules(
             priority=2,
             status="draft",
         )
-        db.add_all([payin, active_rule, draft_rule])
+        db.add_all([previous_payin, payin, active_rule, draft_rule])
+        db.flush()
+        post_salary_payin(db, previous_payin)
+        post_salary_payin(db, payin)
         db.commit()
         payin_id = payin.id
         active_rule_id = active_rule.id
@@ -236,8 +301,9 @@ async def test_preview_is_owner_scoped_read_only_and_uses_active_rules(
     assert response.status_code == 200
     assert response.json()["salary_payin_id"] == str(payin_id)
     assert response.json()["currency"] == "NGN"
-    assert response.json()["total_planned_amount_minor"] == 75_000
+    assert response.json()["total_planned_amount_minor"] == 125_000
     assert response.json()["remaining_amount_minor"] == 25_000
+    assert response.json()["allocations"][0]["available_before_minor"] == 150_000
     assert [item["rule_id"] for item in response.json()["allocations"]] == [
         str(active_rule_id)
     ]

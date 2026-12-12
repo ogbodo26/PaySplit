@@ -8,6 +8,7 @@ from paysplit_api.destinations.models import Beneficiary, Wallet
 from paysplit_api.kyc.models import KycVerification
 from paysplit_api.ledger.models import LedgerAccount, LedgerEntry, LedgerTransaction
 from paysplit_api.salary.models import SalaryAccount
+from paysplit_api.split_execution.models import SplitExecution, SplitExecutionItem
 from paysplit_api.split_rules.models import SplitRule
 
 config = context.config
@@ -26,6 +27,8 @@ if any(
         LedgerAccount,
         LedgerEntry,
         LedgerTransaction,
+        SplitExecution,
+        SplitExecutionItem,
     )
 ):
     raise RuntimeError("All database models must use the shared Base metadata")
