@@ -91,6 +91,17 @@ live credentials for local testing. See Paystack's [Customer API](https://paysta
 and [Dedicated Virtual Account API](https://paystack.com/docs/api/dedicated-virtual-account/)
 for provider prerequisites and sandbox account availability.
 
+## Wallets and Beneficiaries
+
+Authenticated users can manage Wallets at `/wallets` and bank Beneficiaries at
+`/beneficiaries`, with user-defined categories. Wallets optionally accept an
+NGN target amount in minor units; balances are derived in the later ledger
+implementation. Nigerian beneficiary account numbers and bank codes are
+validated. Account numbers are retained for future payouts but API responses
+expose only their last four digits. Deleting a Wallet or Beneficiary archives it
+rather than removing the row, preserving references for future transaction
+history.
+
 ## Architecture
 
 The API uses FastAPI, SQLAlchemy, Alembic, and PostgreSQL. Runtime settings are
