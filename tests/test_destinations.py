@@ -12,6 +12,7 @@ from paysplit_api.auth.models import AuthSession, User
 from paysplit_api.auth.security import hash_token
 from paysplit_api.database import Base, get_db
 from paysplit_api.destinations.models import Beneficiary, Wallet
+from paysplit_api.ledger.models import LedgerAccount, LedgerEntry, LedgerTransaction
 from paysplit_api.main import app
 
 
@@ -122,6 +123,79 @@ async def test_wallet_crud_archives_without_deleting_history(
         assert stored is not None
         assert stored.archived_at is not None
         assert stored.name == "Emergency Fund"
+
+
+@pytest.mark.anyio
+async def test_wallet_balance_comes_from_ledger_and_is_owner_scoped(
+    client: AsyncClient,
+    session_factory: sessionmaker[Session],
+) -> None:
+    headers = create_auth_headers(session_factory, "wallet-balance@example.com", "wallet-balance")
+    created = await client.post(
+        "/wallets",
+        headers=headers,
+        json={"name": "Emergency Fund", "category": "Savings"},
+    )
+    assert created.status_code == 201
+    wallet_id = UUID(created.json()["id"])
+    url = f"/wallets/{wallet_id}/balance"
+
+    empty_balance = await client.get(url, headers=headers)
+    assert empty_balance.status_code == 200
+    assert empty_balance.json() == {
+        "wallet_id": str(wallet_id),
+        "currency": "NGN",
+        "balance_minor": 0,
+    }
+
+    with session_factory() as db:
+        wallet = db.get(Wallet, wallet_id)
+        assert wallet is not None
+        account = LedgerAccount(
+            code=f"wallet:{wallet.id}:NGN",
+            account_type="liability",
+            currency=wallet.currency,
+            user_id=wallet.user_id,
+            wallet_id=wallet.id,
+        )
+        transaction = LedgerTransaction(
+            salary_payin_id=None,
+            currency="NGN",
+            posted_at=datetime.now(UTC),
+        )
+        db.add_all([account, transaction])
+        db.flush()
+        db.add_all(
+            [
+                LedgerEntry(
+                    ledger_transaction_id=transaction.id,
+                    ledger_account_id=account.id,
+                    side="credit",
+                    amount_minor=5_000,
+                ),
+                LedgerEntry(
+                    ledger_transaction_id=transaction.id,
+                    ledger_account_id=account.id,
+                    side="debit",
+                    amount_minor=1_000,
+                ),
+            ]
+        )
+        db.commit()
+
+    balance = await client.get(url, headers=headers)
+    assert balance.status_code == 200
+    assert balance.json()["balance_minor"] == 4_000
+
+    other_owner = create_auth_headers(
+        session_factory,
+        "wallet-balance-other@example.com",
+        "wallet-balance-other",
+    )
+    assert (await client.get(url, headers=other_owner)).status_code == 404
+
+    assert (await client.delete(f"/wallets/{wallet_id}", headers=headers)).status_code == 204
+    assert (await client.get(url, headers=headers)).status_code == 404
 
 
 @pytest.mark.anyio

@@ -95,12 +95,17 @@ for provider prerequisites and sandbox account availability.
 
 Authenticated users can manage Wallets at `/wallets` and bank Beneficiaries at
 `/beneficiaries`, with user-defined categories. Wallets optionally accept an
-NGN target amount in minor units; balances are derived in the later ledger
-implementation. Nigerian beneficiary account numbers and bank codes are
+NGN target amount in minor units; balances are derived from ledger entries.
+Nigerian beneficiary account numbers and bank codes are
 validated. Account numbers are retained for future payouts but API responses
 expose only their last four digits. Deleting a Wallet or Beneficiary archives it
 rather than removing the row, preserving references for future transaction
 history.
+
+`GET /wallets/{wallet_id}/balance` returns the Wallet's NGN balance in minor
+units, derived from its ledger entries. A Wallet with no ledger account has a
+zero balance; archived Wallets and Wallets owned by another user are not
+accessible through this endpoint.
 
 ## Split rules
 
@@ -136,9 +141,10 @@ Beneficiary transfers. Run `python -m paysplit_api.transfers.worker` as a
 separate process alongside the API to dispatch and reconcile transfers. The
 worker uses `PAYSTACK_SECRET_KEY`, retries uncertain outcomes with stable
 references, and polls pending transfers; signed transfer webhooks are also
-reconciled at `POST /webhooks/paystack`. Transfers requiring provider OTP
+reconciled at `POST /webhooks/paystack`. Salary-account balance and beneficiary
+balance endpoints are not implemented. Transfers requiring provider OTP
 authorization are released as failed; OTP completion and transfer-fee
-accounting are not implemented yet. Balance endpoints are not implemented.
+accounting are not implemented yet.
 
 ## Architecture
 
