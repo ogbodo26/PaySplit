@@ -7,9 +7,10 @@ from uuid import UUID
 
 import httpx
 import pytest
+from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -17,6 +18,7 @@ from paysplit_api.auth.models import AuthSession, User
 from paysplit_api.auth.security import hash_token
 from paysplit_api.config import Settings
 from paysplit_api.database import Base, get_db
+from paysplit_api.financial_eligibility import require_financial_eligibility
 from paysplit_api.kyc.models import KycVerification
 from paysplit_api.kyc.providers.base import (
     IdentityDocumentType,
@@ -156,6 +158,52 @@ async def test_profile_normalizes_nigerian_phone_numbers_and_rejects_invalid(
         json={"phone_number": "+1 415 555 2671"},
     )
     assert invalid.status_code == 422
+
+
+@pytest.mark.anyio
+async def test_financial_actions_require_approved_kyc_and_liveness(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    session_factory: sessionmaker[Session],
+) -> None:
+    initial = await client.get("/financial-eligibility", headers=auth_headers)
+    assert initial.status_code == 200
+    assert initial.json() == {"eligible": False, "reason": "kyc_required"}
+
+    with session_factory() as db:
+        user = db.scalar(select(User).where(User.email == "ari@example.com"))
+        assert user is not None
+        verification = KycVerification(
+            user_id=user.id,
+            document_type="bvn",
+            status=VerificationStatus.PENDING_REVIEW.value,
+            provider_reference="eligibility-reference",
+        )
+        db.add(verification)
+        db.commit()
+        with pytest.raises(HTTPException) as error:
+            require_financial_eligibility(user, db)
+        assert error.value.status_code == 403
+        assert error.value.detail == {
+            "code": "financial_eligibility_required",
+            "reason": "kyc_pending_review",
+        }
+
+    pending = await client.get("/financial-eligibility", headers=auth_headers)
+    assert pending.json() == {"eligible": False, "reason": "kyc_pending_review"}
+
+    with session_factory() as db:
+        verification = db.scalar(select(KycVerification))
+        assert verification is not None
+        verification.status = VerificationStatus.APPROVED.value
+        db.commit()
+        user = db.scalar(select(User).where(User.email == "ari@example.com"))
+        assert user is not None
+        assert require_financial_eligibility(user, db) is user
+
+    approved = await client.get("/financial-eligibility", headers=auth_headers)
+    assert approved.status_code == 200
+    assert approved.json() == {"eligible": True, "reason": None}
 
 
 @pytest.mark.anyio
