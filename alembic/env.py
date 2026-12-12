@@ -5,6 +5,7 @@ from sqlalchemy import create_engine, pool
 from alembic import context
 from paysplit_api.config import get_settings
 from paysplit_api.kyc.models import KycVerification
+from paysplit_api.salary.models import SalaryAccount
 
 config = context.config
 
@@ -12,6 +13,8 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 target_metadata = KycVerification.metadata
+if target_metadata is not SalaryAccount.metadata:
+    raise RuntimeError("All database models must use the shared Base metadata")
 database_url = str(get_settings().database_url)
 
 

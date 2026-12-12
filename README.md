@@ -78,6 +78,19 @@ pending. Every future money-moving route must use the shared
 `require_financial_eligibility` dependency so direct API calls receive the same
 gate as client applications.
 
+## Salary accounts and pay-ins
+
+Eligible Nigerian users with a saved phone number can request a Paystack
+dedicated virtual account at `POST /salary-account`; the account is returned by
+`GET /salary-account`. Confirmed incoming NGN payments are recorded from signed
+Paystack `charge.success` webhooks at `POST /webhooks/paystack` and can be
+reviewed at `GET /salary-account/payins`. Amounts are stored as integer kobo,
+and provider references are unique so webhook retries do not duplicate
+receipts. Configure a Paystack test key with `PAYSTACK_SECRET_KEY`; do not use
+live credentials for local testing. See Paystack's [Customer API](https://paystack.com/docs/api/customer/)
+and [Dedicated Virtual Account API](https://paystack.com/docs/api/dedicated-virtual-account/)
+for provider prerequisites and sandbox account availability.
+
 ## Architecture
 
 The API uses FastAPI, SQLAlchemy, Alembic, and PostgreSQL. Runtime settings are
