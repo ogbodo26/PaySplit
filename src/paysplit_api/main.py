@@ -7,6 +7,7 @@ from paysplit_api.health import router as health_router
 from paysplit_api.kyc.router import router as kyc_router
 from paysplit_api.profile.router import router as profile_router
 from paysplit_api.salary.router import router as salary_router
+from paysplit_api.split_rules.router import router as split_rules_router
 
 app = FastAPI(
     title="PaySplit API",
@@ -19,4 +20,5 @@ app.include_router(profile_router)
 app.include_router(kyc_router)
 app.include_router(financial_eligibility_router)
 app.include_router(salary_router)
+app.include_router(split_rules_router)
 app.include_router(health_router)
