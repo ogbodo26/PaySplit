@@ -69,3 +69,23 @@ class SplitExecutionResponse(BaseModel):
     remaining_amount_minor: int
     created_at: datetime
     allocations: list[SplitExecutionItemResponse]
+
+
+class SplitExecutionSummaryResponse(BaseModel):
+    id: UUID
+    salary_payin_id: UUID | None
+    currency: Literal["NGN"]
+    trigger_type: Literal["automatic", "manual"]
+    status: ExecutionStatus
+    salary_amount_minor: int
+    total_wallet_allocated_minor: int
+    total_beneficiary_allocated_minor: int
+    remaining_amount_minor: int
+    created_at: datetime
+
+
+class SplitExecutionHistoryPageResponse(BaseModel):
+    items: list[SplitExecutionSummaryResponse]
+    total: int
+    limit: int
+    offset: int

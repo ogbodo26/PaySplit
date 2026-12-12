@@ -1,8 +1,9 @@
-from typing import Annotated
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -21,11 +22,17 @@ from paysplit_api.split_execution.calculator import (
     AllocationRuleInput,
     calculate_split_preview,
 )
-from paysplit_api.split_execution.models import SplitExecution, SplitExecutionItem
+from paysplit_api.split_execution.models import (
+    ExecutionStatus,
+    SplitExecution,
+    SplitExecutionItem,
+)
 from paysplit_api.split_execution.schemas import (
     PlannedAllocationResponse,
+    SplitExecutionHistoryPageResponse,
     SplitExecutionItemResponse,
     SplitExecutionResponse,
+    SplitExecutionSummaryResponse,
     SplitPreviewResponse,
 )
 from paysplit_api.split_execution.service import (
@@ -328,3 +335,78 @@ def get_split_execution(
             detail="Split execution not found",
         )
     return _execution_response(db, execution)
+
+
+@router.get(
+    "/split-executions",
+    response_model=SplitExecutionHistoryPageResponse,
+)
+def list_split_executions(
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0, le=10_000)] = 0,
+    status_filter: Annotated[
+        ExecutionStatus | None,
+        Query(alias="status"),
+    ] = None,
+    trigger_type: Literal["automatic", "manual"] | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+) -> SplitExecutionHistoryPageResponse:
+    if start_date is not None and end_date is not None and start_date > end_date:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="start_date must be on or before end_date",
+        )
+
+    statement = select(SplitExecution).where(SplitExecution.user_id == user.id)
+    if status_filter is not None:
+        statement = statement.where(SplitExecution.status == status_filter)
+    if trigger_type is not None:
+        statement = statement.where(SplitExecution.trigger_type == trigger_type)
+    if start_date is not None:
+        statement = statement.where(
+            SplitExecution.created_at
+            >= datetime.combine(start_date, time.min, tzinfo=UTC)
+        )
+    if end_date is not None:
+        statement = statement.where(
+            SplitExecution.created_at
+            < datetime.combine(end_date + timedelta(days=1), time.min, tzinfo=UTC)
+        )
+
+    total = db.scalar(
+        select(func.count(SplitExecution.id)).where(
+            statement.whereclause,
+        )
+    ) or 0
+    executions = list(
+        db.scalars(
+            statement.order_by(SplitExecution.created_at.desc(), SplitExecution.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+    )
+    return SplitExecutionHistoryPageResponse(
+        items=[
+            SplitExecutionSummaryResponse(
+                id=execution.id,
+                salary_payin_id=execution.salary_payin_id,
+                currency=execution.currency,
+                trigger_type=execution.trigger_type,
+                status=execution.status,
+                salary_amount_minor=execution.salary_amount_minor,
+                total_wallet_allocated_minor=execution.total_wallet_allocated_minor,
+                total_beneficiary_allocated_minor=(
+                    execution.total_beneficiary_allocated_minor
+                ),
+                remaining_amount_minor=execution.remaining_amount_minor,
+                created_at=execution.created_at,
+            )
+            for execution in executions
+        ],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )

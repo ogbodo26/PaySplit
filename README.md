@@ -136,6 +136,19 @@ execution, while a new key starts a deliberate new run. Beneficiary transfers
 continue through the transfer outbox. Retrieve an execution, including a manual
 run's transfer status, from `GET /split-executions/{execution_id}`.
 
+## Transaction and split history
+
+`GET /transactions` returns a paginated, newest-first ledger history for the
+authenticated user. Use `limit`, `offset`, `start_date`, and `end_date` to
+page or filter by posting date; `GET /transactions/{transaction_id}` returns
+the owner's transaction details and their ledger entries. System ledger
+accounts and other users' entries are not exposed.
+
+`GET /split-executions` returns paginated execution summaries and supports
+`status`, `trigger_type`, `start_date`, and `end_date` filters. Retrieve the
+full allocation and transfer details with
+`GET /split-executions/{execution_id}`.
+
 ## Ledger
 
 Each confirmed salary pay-in is recorded as a balanced double-entry ledger
