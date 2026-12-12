@@ -68,6 +68,16 @@ identity documents or raw provider responses; only verification status and
 provider references are retained. The API approves a verification only when
 Dojah reports successful identity and liveness checks.
 
+## Financial eligibility
+
+`GET /financial-eligibility` reports whether a verified user can perform
+financial actions and, if not, the current KYC requirement. Eligibility requires
+an approved KYC record; KYC is approved only after Dojah confirms identity and
+liveness. Profile and verification setup remain available while verification is
+pending. Every future money-moving route must use the shared
+`require_financial_eligibility` dependency so direct API calls receive the same
+gate as client applications.
+
 ## Architecture
 
 The API uses FastAPI, SQLAlchemy, Alembic, and PostgreSQL. Runtime settings are
