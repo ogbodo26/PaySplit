@@ -121,6 +121,14 @@ later rules are still evaluated. This preview treats the full pay-in amount as
 unallocated because execution and ledger records are not implemented yet; it
 does not initiate transfers or change balances.
 
+## Ledger
+
+Each confirmed salary pay-in is recorded as a balanced double-entry ledger
+transaction: a debit to the Paystack clearing asset account and a credit to the
+user's salary liability account. The receipt and ledger entries commit
+atomically, and existing receipts are backfilled by the migration. Ledger
+balances and split allocation postings are not exposed or implemented yet.
+
 ## Architecture
 
 The API uses FastAPI, SQLAlchemy, Alembic, and PostgreSQL. Runtime settings are

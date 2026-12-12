@@ -9,6 +9,7 @@ from paysplit_api.auth.dependencies import get_current_user
 from paysplit_api.auth.models import User, utc_now
 from paysplit_api.database import get_db
 from paysplit_api.financial_eligibility import require_financial_eligibility
+from paysplit_api.ledger.service import post_salary_payin
 from paysplit_api.salary.models import SalaryAccount, SalaryPayin
 from paysplit_api.salary.providers.base import SalaryAccountProvider
 from paysplit_api.salary.providers.paystack import (
@@ -201,16 +202,17 @@ async def paystack_webhook(
     if existing is not None:
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
-    db.add(
-        SalaryPayin(
-            salary_account_id=account.id,
-            provider_reference=payin.reference,
-            amount_minor=payin.amount_minor,
-            currency=payin.currency,
-            received_at=utc_now(),
-        )
+    salary_payin = SalaryPayin(
+        salary_account_id=account.id,
+        provider_reference=payin.reference,
+        amount_minor=payin.amount_minor,
+        currency=payin.currency,
+        received_at=utc_now(),
     )
     try:
+        db.add(salary_payin)
+        db.flush()
+        post_salary_payin(db, salary_payin)
         db.commit()
     except IntegrityError:
         db.rollback()
