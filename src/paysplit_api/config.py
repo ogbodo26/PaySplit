@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     dojah_secret_key: SecretStr | None = None
     dojah_webhook_secret: SecretStr | None = None
     dojah_widget_id: str | None = None
+    paystack_secret_key: SecretStr | None = None
 
     model_config = SettingsConfigDict(
         env_file=".env",
