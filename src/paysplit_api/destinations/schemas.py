@@ -54,6 +54,12 @@ class WalletResponse(BaseModel):
     updated_at: datetime
 
 
+class WalletBalanceResponse(BaseModel):
+    wallet_id: UUID
+    currency: str
+    balance_minor: int
+
+
 class BeneficiaryCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

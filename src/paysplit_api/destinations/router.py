@@ -13,10 +13,13 @@ from paysplit_api.destinations.schemas import (
     BeneficiaryCreateRequest,
     BeneficiaryResponse,
     BeneficiaryUpdateRequest,
+    WalletBalanceResponse,
     WalletCreateRequest,
     WalletResponse,
     WalletUpdateRequest,
 )
+from paysplit_api.ledger.models import LedgerAccount
+from paysplit_api.ledger.service import ledger_account_balance
 
 router = APIRouter()
 wallet_router = APIRouter(prefix="/wallets", tags=["Wallets"])
@@ -118,6 +121,33 @@ def get_wallet(
     db: Annotated[Session, Depends(get_db)],
 ) -> WalletResponse:
     return _wallet_response(_get_wallet(db, user.id, wallet_id))
+
+
+@wallet_router.get("/{wallet_id}/balance", response_model=WalletBalanceResponse)
+def get_wallet_balance(
+    wallet_id: UUID,
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> WalletBalanceResponse:
+    wallet = _get_wallet(db, user.id, wallet_id)
+    ledger_account = db.scalar(
+        select(LedgerAccount).where(LedgerAccount.wallet_id == wallet.id)
+    )
+    if ledger_account is None:
+        balance_minor = 0
+    else:
+        if (
+            ledger_account.account_type != "liability"
+            or ledger_account.user_id != wallet.user_id
+            or ledger_account.currency != wallet.currency
+        ):
+            raise RuntimeError("Wallet ledger account has an invalid configuration")
+        balance_minor = ledger_account_balance(db, ledger_account)
+    return WalletBalanceResponse(
+        wallet_id=wallet.id,
+        currency=wallet.currency,
+        balance_minor=balance_minor,
+    )
 
 
 @wallet_router.patch("/{wallet_id}", response_model=WalletResponse)
