@@ -1,5 +1,7 @@
+import csv
 from collections.abc import AsyncIterator, Generator
 from datetime import UTC, datetime, timedelta
+from io import StringIO
 from uuid import UUID
 
 import pytest
@@ -428,3 +430,75 @@ async def test_split_execution_history_filters_by_owner_and_trigger(
         headers=owner_headers,
     )
     assert other_user_execution.status_code == 404
+
+
+@pytest.mark.anyio
+async def test_statement_downloads_include_owner_scoped_rows_and_reconciled_totals(
+    client: AsyncClient,
+    session_factory: sessionmaker[Session],
+) -> None:
+    owner_headers, identifiers = _seed_history(session_factory)
+    today = datetime.now(UTC).date()
+    params = {
+        "start_date": (today - timedelta(days=3)).isoformat(),
+        "end_date": today.isoformat(),
+    }
+
+    csv_response = await client.get(
+        "/statements.csv",
+        params=params,
+        headers=owner_headers,
+    )
+    assert csv_response.status_code == 200
+    assert csv_response.headers["content-type"].startswith("text/csv")
+    assert 'attachment; filename="paysplit-statement-' in csv_response.headers[
+        "content-disposition"
+    ]
+    assert csv_response.headers["cache-control"] == "private, no-store"
+
+    rows = list(csv.DictReader(StringIO(csv_response.text)))
+    transactions = [row for row in rows if row["record_type"] == "transaction"]
+    totals = {
+        row["direction"]: int(row["amount_minor"])
+        for row in rows
+        if row["record_type"] == "summary"
+    }
+    assert len(transactions) == 3
+    assert identifiers["other_transaction"] not in {
+        row["transaction_id"] for row in transactions
+    }
+    assert totals == {"debit": 0, "credit": 10_000, "internal": 3_000}
+
+    pdf_response = await client.get(
+        "/statements.pdf",
+        params=params,
+        headers=owner_headers,
+    )
+    assert pdf_response.status_code == 200
+    assert pdf_response.headers["content-type"] == "application/pdf"
+    assert pdf_response.content.startswith(b"%PDF-")
+    assert pdf_response.headers["cache-control"] == "private, no-store"
+
+    receipt = await client.get(
+        f"/transactions/{identifiers['owner_payin_transaction']}/receipt.pdf",
+        headers=owner_headers,
+    )
+    assert receipt.status_code == 200
+    assert receipt.content.startswith(b"%PDF-")
+    assert receipt.headers["cache-control"] == "private, no-store"
+
+    other_user_receipt = await client.get(
+        f"/transactions/{identifiers['other_transaction']}/receipt.pdf",
+        headers=owner_headers,
+    )
+    assert other_user_receipt.status_code == 404
+
+    invalid_range = await client.get(
+        "/statements.csv",
+        params={
+            "start_date": (today + timedelta(days=1)).isoformat(),
+            "end_date": today.isoformat(),
+        },
+        headers=owner_headers,
+    )
+    assert invalid_range.status_code == 422

@@ -149,6 +149,13 @@ accounts and other users' entries are not exposed.
 full allocation and transfer details with
 `GET /split-executions/{execution_id}`.
 
+Download an owner-scoped PDF receipt with
+`GET /transactions/{transaction_id}/receipt.pdf`. CSV and PDF statements are
+available from `GET /statements.csv` and `GET /statements.pdf`; both require
+inclusive `start_date` and `end_date` query parameters and include debit,
+credit, and internal-movement totals. Exports are limited to 10,000
+transactions per request and use private, non-cacheable responses.
+
 ## Ledger
 
 Each confirmed salary pay-in is recorded as a balanced double-entry ledger
