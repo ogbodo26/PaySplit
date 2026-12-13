@@ -12,6 +12,7 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from paysplit_api.audit.models import AuditEvent
 from paysplit_api.auth.models import AuthSession, User
 from paysplit_api.auth.security import hash_token
 from paysplit_api.config import Settings
@@ -21,6 +22,7 @@ from paysplit_api.kyc.models import KycVerification
 from paysplit_api.kyc.providers.base import VerificationStatus
 from paysplit_api.ledger.models import LedgerAccount, LedgerEntry, LedgerTransaction
 from paysplit_api.main import app
+from paysplit_api.notifications.models import Notification
 from paysplit_api.salary.models import SalaryAccount, SalaryPayin
 from paysplit_api.salary.providers.base import ProviderPayin, ProviderSalaryAccount
 from paysplit_api.salary.providers.paystack import (
@@ -437,6 +439,16 @@ async def test_paystack_webhook_records_each_provider_reference_once(
     with session_factory() as db:
         assert db.scalar(select(func.count()).select_from(SalaryPayin)) == 1
         assert db.scalar(select(func.count()).select_from(LedgerTransaction)) == 1
+        assert db.scalar(
+            select(func.count())
+            .select_from(Notification)
+            .where(Notification.event_type == "salary_received")
+        ) == 1
+        assert db.scalar(
+            select(func.count())
+            .select_from(AuditEvent)
+            .where(AuditEvent.action == "salary_payin_received")
+        ) == 1
         execution = db.scalar(select(SplitExecution))
         assert execution is not None
         assert execution.status == "failed"
@@ -743,6 +755,12 @@ async def test_paystack_transfer_webhook_settles_a_queued_beneficiary(
         headers={"x-paystack-signature": "stub"},
     )
     assert transfer_response.status_code == 204
+    duplicate_transfer_response = await client.post(
+        "/webhooks/paystack",
+        content=b"{}",
+        headers={"x-paystack-signature": "stub"},
+    )
+    assert duplicate_transfer_response.status_code == 204
     with session_factory() as db:
         transfer = db.scalar(select(BeneficiaryTransfer))
         item = db.scalar(select(SplitExecutionItem))
@@ -750,6 +768,21 @@ async def test_paystack_transfer_webhook_settles_a_queued_beneficiary(
         assert transfer is not None and transfer.status == "succeeded"
         assert item is not None and item.status == "transferred"
         assert execution is not None and execution.status == "completed"
+        receipt = db.scalar(
+            select(Notification).where(
+                Notification.event_type == "disbursement_receipt",
+            )
+        )
+        assert receipt is not None
+        assert receipt.email_sent_at is None
+        assert "NGN 30.00" in receipt.message
+        assert transfer.settlement_ledger_transaction_id is not None
+        assert str(transfer.settlement_ledger_transaction_id) in receipt.message
+        assert db.scalar(
+            select(func.count())
+            .select_from(Notification)
+            .where(Notification.event_type == "disbursement_receipt")
+        ) == 1
 
     payins = await client.get("/salary-account/payins", headers=auth_headers)
     execution_view = await client.get(

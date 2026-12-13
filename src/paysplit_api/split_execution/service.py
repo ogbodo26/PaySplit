@@ -4,11 +4,16 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from paysplit_api.audit.service import record_audit_event
 from paysplit_api.auth.models import utc_now
 from paysplit_api.destinations.models import Beneficiary, Wallet
 from paysplit_api.financial_eligibility import evaluate_financial_eligibility
 from paysplit_api.ledger.models import LedgerAccount, LedgerEntry, LedgerTransaction
 from paysplit_api.ledger.service import ledger_account_balance
+from paysplit_api.notifications.service import (
+    enqueue_insufficient_funds_alert,
+    enqueue_split_execution_result,
+)
 from paysplit_api.salary.models import SalaryAccount, SalaryPayin
 from paysplit_api.split_execution.calculator import (
     AllocationRuleInput,
@@ -372,4 +377,37 @@ def _execute_split(
         db.add(item)
 
     db.flush()
+    record_audit_event(
+        db,
+        user_id=salary_account.user_id,
+        actor_type="user" if trigger_type == "manual" else "system",
+        actor_user_id=salary_account.user_id if trigger_type == "manual" else None,
+        action="split_execution_created",
+        entity_type="split_execution",
+        entity_id=execution.id,
+        details={
+            "trigger_type": trigger_type,
+            "status": execution.status,
+            "salary_amount_minor": execution.salary_amount_minor,
+            "wallet_allocated_minor": execution.total_wallet_allocated_minor,
+            "beneficiary_allocated_minor": execution.total_beneficiary_allocated_minor,
+            "remaining_amount_minor": execution.remaining_amount_minor,
+        },
+    )
+    if execution.status != "pending":
+        enqueue_split_execution_result(
+            db,
+            user_id=execution.user_id,
+            execution_id=execution.id,
+            execution_status=execution.status,
+        )
+    if any(
+        allocation.status == "skipped_insufficient_funds"
+        for allocation in plan.allocations
+    ):
+        enqueue_insufficient_funds_alert(
+            db,
+            user_id=execution.user_id,
+            execution_id=execution.id,
+        )
     return execution

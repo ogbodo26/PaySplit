@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from paysplit_api.audit.service import record_audit_event
 from paysplit_api.auth.dependencies import get_current_user
 from paysplit_api.auth.models import User
 from paysplit_api.database import get_db
@@ -31,6 +32,7 @@ from paysplit_api.kyc.schemas import (
     VerificationStartRequest,
     VerificationStartResponse,
 )
+from paysplit_api.notifications.service import enqueue_notification
 
 router = APIRouter(tags=["identity verification"])
 ACTIVE_STATUSES = {
@@ -114,7 +116,9 @@ def _refresh(
     )
     if result.provider_reference != verification.provider_reference:
         raise ProviderResponseError("Dojah result reference did not match verification")
+    previous_status = verification.status
     _apply_result(verification, result)
+    _record_verification_change(db, verification, previous_status)
     db.commit()
 
 
@@ -126,6 +130,39 @@ def _apply_result(
         return
     verification.status = result.status.value
     verification.provider_status = result.provider_status
+
+
+def _record_verification_change(
+    db: Session,
+    verification: KycVerification,
+    previous_status: str,
+) -> None:
+    if verification.status == previous_status:
+        return
+    record_audit_event(
+        db,
+        user_id=verification.user_id,
+        actor_type="system",
+        action="verification_status_changed",
+        entity_type="kyc_verification",
+        entity_id=verification.id,
+        details={
+            "previous_status": previous_status,
+            "new_status": verification.status,
+        },
+    )
+    if verification.status not in TERMINAL_STATUSES:
+        return
+    result_label = "approved" if verification.status == "approved" else "rejected"
+    enqueue_notification(
+        db,
+        user_id=verification.user_id,
+        event_type="verification_result",
+        event_key=f"verification:{verification.id}:result:{verification.status}",
+        title="Identity verification update",
+        message=f"Your identity verification was {result_label}.",
+        mandatory=True,
+    )
 
 
 @router.post(
@@ -164,6 +201,15 @@ def start_verification(
         )
         verification.provider_reference = session.provider_reference
         verification.provider_ucode = session.session_code
+        record_audit_event(
+            db,
+            user_id=user.id,
+            actor_type="user",
+            actor_user_id=user.id,
+            action="verification_started",
+            entity_type="kyc_verification",
+            entity_id=verification.id,
+        )
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -244,7 +290,9 @@ async def dojah_webhook(
             )
             if result.provider_reference != verification.provider_reference:
                 raise ProviderResponseError("Dojah result reference did not match verification")
+            previous_status = verification.status
             _apply_result(verification, result)
+            _record_verification_change(db, verification, previous_status)
             db.commit()
     except VerificationProviderError as exc:
         _raise_provider_error(exc)

@@ -5,12 +5,14 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from paysplit_api.audit.service import record_audit_event
 from paysplit_api.auth.dependencies import get_current_user
 from paysplit_api.auth.models import User, utc_now
 from paysplit_api.database import get_db
 from paysplit_api.financial_eligibility import require_financial_eligibility
 from paysplit_api.ledger.models import LedgerAccount
 from paysplit_api.ledger.service import ledger_account_balance, post_salary_payin
+from paysplit_api.notifications.service import enqueue_notification
 from paysplit_api.salary.models import SalaryAccount, SalaryPayin
 from paysplit_api.salary.providers.base import SalaryAccountProvider
 from paysplit_api.salary.providers.paystack import (
@@ -265,6 +267,27 @@ async def paystack_webhook(
         db.add(salary_payin)
         db.flush()
         post_salary_payin(db, salary_payin)
+        record_audit_event(
+            db,
+            user_id=account.user_id,
+            actor_type="system",
+            action="salary_payin_received",
+            entity_type="salary_payin",
+            entity_id=salary_payin.id,
+            details={
+                "amount_minor": salary_payin.amount_minor,
+                "currency": salary_payin.currency,
+            },
+        )
+        enqueue_notification(
+            db,
+            user_id=account.user_id,
+            event_type="salary_received",
+            event_key=f"salary-payin:{salary_payin.id}:received",
+            title="Salary payment received",
+            message="A salary payment was received and is available in your account.",
+            mandatory=True,
+        )
         execute_confirmed_salary_payin(db, salary_payin)
         db.commit()
     except IntegrityError:

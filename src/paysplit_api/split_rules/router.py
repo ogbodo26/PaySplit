@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from paysplit_api.audit.service import record_audit_event
 from paysplit_api.auth.dependencies import get_current_user
 from paysplit_api.auth.models import User, utc_now
 from paysplit_api.database import get_db
@@ -169,6 +170,28 @@ def _set_allocation(
     rule.percentage = percentage
 
 
+def _audit_rule_change(
+    db: Session,
+    user: User,
+    rule: SplitRule,
+    action: str,
+    changed_fields: list[str] | None = None,
+) -> None:
+    record_audit_event(
+        db,
+        user_id=user.id,
+        actor_type="user",
+        actor_user_id=user.id,
+        action=action,
+        entity_type="split_rule",
+        entity_id=rule.id,
+        details={
+            "status": rule.status,
+            "changed_fields": changed_fields or [],
+        },
+    )
+
+
 @router.post("", status_code=status.HTTP_201_CREATED, response_model=SplitRuleResponse)
 def create_split_rule(
     payload: SplitRuleCreateRequest,
@@ -200,6 +223,8 @@ def create_split_rule(
         status="draft",
     )
     db.add(rule)
+    db.flush()
+    _audit_rule_change(db, user, rule, "split_rule_created")
     _commit(db)
     return _rule_response(db, rule)
 
@@ -261,9 +286,18 @@ def update_split_rule(
         rule.name = changes["name"]
     if payload.allocation is not None:
         _set_allocation(rule, payload.allocation)
+        changes["allocation"] = True
     if "priority" in changes:
         rule.priority = changes["priority"]
-    _commit(db)
+    if changes:
+        _audit_rule_change(
+            db,
+            user,
+            rule,
+            "split_rule_updated",
+            sorted(changes),
+        )
+        _commit(db)
     return _rule_response(db, rule)
 
 
@@ -282,6 +316,7 @@ def activate_split_rule(
         )
     if rule.status != "active":
         rule.status = "active"
+        _audit_rule_change(db, user, rule, "split_rule_activated", ["status"])
         _commit(db)
     return _rule_response(db, rule)
 
@@ -300,6 +335,7 @@ def resume_split_rule(
             detail="Only paused split rules can be resumed",
         )
     rule.status = "active"
+    _audit_rule_change(db, user, rule, "split_rule_resumed", ["status"])
     _commit(db)
     return _rule_response(db, rule)
 
@@ -318,6 +354,7 @@ def pause_split_rule(
         )
     if rule.status != "paused":
         rule.status = "paused"
+        _audit_rule_change(db, user, rule, "split_rule_paused", ["status"])
         _commit(db)
     return _rule_response(db, rule)
 
@@ -330,5 +367,6 @@ def delete_split_rule(
 ) -> Response:
     rule = _get_rule(db, user.id, rule_id)
     rule.deleted_at = utc_now()
+    _audit_rule_change(db, user, rule, "split_rule_deleted", ["deleted_at"])
     _commit(db)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
