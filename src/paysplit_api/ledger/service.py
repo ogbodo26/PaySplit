@@ -5,6 +5,7 @@ from paysplit_api.ledger.models import LedgerAccount, LedgerEntry, LedgerTransac
 from paysplit_api.salary.models import SalaryAccount, SalaryPayin
 
 PAYSTACK_CLEARING_ACCOUNT_CODE = "provider:paystack:clearing:NGN"
+ADMIN_SANDBOX_CLEARING_ACCOUNT_CODE = "provider:admin-sandbox:clearing:NGN"
 
 
 def ledger_account_balance(db: Session, account: LedgerAccount) -> int:
@@ -44,21 +45,25 @@ def post_salary_payin(db: Session, payin: SalaryPayin) -> LedgerTransaction:
     if salary_account is None:
         raise RuntimeError("Salary pay-in references a missing salary account")
 
+    clearing_account_code = {
+        "paystack": PAYSTACK_CLEARING_ACCOUNT_CODE,
+        "admin_sandbox": ADMIN_SANDBOX_CLEARING_ACCOUNT_CODE,
+    }.get(payin.provider)
+    if clearing_account_code is None:
+        raise RuntimeError(f"Unsupported salary pay-in provider: {payin.provider}")
     provider_account = db.scalar(
-        select(LedgerAccount).where(
-            LedgerAccount.code == PAYSTACK_CLEARING_ACCOUNT_CODE,
-        )
+        select(LedgerAccount).where(LedgerAccount.code == clearing_account_code)
     )
     if provider_account is None:
         provider_account = LedgerAccount(
-            code=PAYSTACK_CLEARING_ACCOUNT_CODE,
+            code=clearing_account_code,
             account_type="asset",
             currency=payin.currency,
         )
         db.add(provider_account)
         db.flush()
     elif provider_account.account_type != "asset" or provider_account.currency != payin.currency:
-        raise RuntimeError("Paystack clearing ledger account has an invalid configuration")
+        raise RuntimeError("Salary pay-in clearing ledger account has an invalid configuration")
 
     user_account = db.scalar(
         select(LedgerAccount).where(

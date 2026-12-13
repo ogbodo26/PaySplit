@@ -174,6 +174,28 @@ delivered by a retrying outbox worker. Run
 the API and transfer worker. Scheduled-split and monthly-summary notices are
 not enabled because those features are outside the current product scope.
 
+## Administrator API
+
+Administrators can inspect users at `GET /admin/users` and
+`GET /admin/users/{user_id}`, and review paginated ledger transactions at
+`GET /admin/transactions` (optionally filtered by `user_id`, `start_date`, and
+`end_date`). These endpoints omit passwords, phone numbers, bank details, and
+raw provider data. Administrator access uses the `is_admin` database role;
+new accounts are non-admin by default. Grant or revoke the role only through a
+controlled database administration process (for example, updating the verified
+account's `is_admin` flag through a restricted database console), and record the
+change in the operator's access-control process. Admin user and transaction
+reads and sandbox pay-ins are recorded in the audit log.
+
+In development and test environments only, an administrator can create a
+synthetic confirmed pay-in for an eligible user with an active salary account
+using `POST /admin/users/{user_id}/sandbox-payins` and an `Idempotency-Key`
+header. The API posts the synthetic receipt to a separate sandbox clearing
+account and runs the normal split execution flow. Repeating a key with the
+same amount returns the original result; using it with a different amount is
+rejected. This endpoint is disabled outside development and test environments
+and does not call Paystack.
+
 ## Ledger
 
 Each confirmed salary pay-in is recorded as a balanced double-entry ledger
