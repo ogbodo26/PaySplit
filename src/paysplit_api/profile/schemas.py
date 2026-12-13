@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, EmailStr, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, StringConstraints, model_validator
 
 from paysplit_api.auth.schemas import Name
 
@@ -9,6 +9,18 @@ PhoneNumber = Annotated[str, StringConstraints(strip_whitespace=True, min_length
 
 
 class ProfileUpdateRequest(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "first_name": "Ari",
+                    "last_name": "User",
+                    "phone_number": "+2348031234567",
+                }
+            ]
+        }
+    )
+
     first_name: Name | None = None
     last_name: Name | None = None
     phone_number: PhoneNumber | None = None

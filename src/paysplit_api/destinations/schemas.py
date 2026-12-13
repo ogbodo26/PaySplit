@@ -20,7 +20,18 @@ PositiveAmount = Annotated[int, Field(gt=0, le=2**63 - 1)]
 
 
 class WalletCreateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "examples": [
+                {
+                    "name": "Emergency savings",
+                    "category": "Savings",
+                    "target_amount_minor": 5000000,
+                }
+            ]
+        },
+    )
 
     name: Name
     category: Category
@@ -61,7 +72,20 @@ class WalletBalanceResponse(BaseModel):
 
 
 class BeneficiaryCreateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "examples": [
+                {
+                    "name": "Rent",
+                    "category": "Housing",
+                    "bank_name": "Example Bank",
+                    "bank_code": "058",
+                    "account_number": "1234567890",
+                }
+            ]
+        },
+    )
 
     name: Name
     category: Category
