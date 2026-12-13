@@ -100,7 +100,7 @@ async def test_split_rule_lifecycle_preserves_deleted_rule(
     headers = create_auth_headers(session_factory, "rules@example.com", "rules-session")
     wallet_id = create_wallet(session_factory)
     created = await client.post(
-        "/split-rules",
+        "/api/v1/split-rules",
         headers=headers,
         json={
             "name": "Monthly rent",
@@ -116,18 +116,20 @@ async def test_split_rule_lifecycle_preserves_deleted_rule(
     assert rule["destination_name"] == "Rent"
     assert rule["allocation"] == {"method": "fixed_amount", "amount_minor": 75_000}
 
-    assert (await client.post(f"/split-rules/{rule['id']}/activate", headers=headers)).json()[
-        "status"
-    ] == "active"
-    assert (await client.post(f"/split-rules/{rule['id']}/pause", headers=headers)).json()[
+    activated = await client.post(
+        f"/api/v1/split-rules/{rule['id']}/activate",
+        headers=headers,
+    )
+    assert activated.json()["status"] == "active"
+    assert (await client.post(f"/api/v1/split-rules/{rule['id']}/pause", headers=headers)).json()[
         "status"
     ] == "paused"
-    assert (await client.post(f"/split-rules/{rule['id']}/resume", headers=headers)).json()[
+    assert (await client.post(f"/api/v1/split-rules/{rule['id']}/resume", headers=headers)).json()[
         "status"
     ] == "active"
 
     updated = await client.patch(
-        f"/split-rules/{rule['id']}",
+        f"/api/v1/split-rules/{rule['id']}",
         headers=headers,
         json={
             "allocation": {"method": "percentage", "percentage": "20.25"},
@@ -140,11 +142,14 @@ async def test_split_rule_lifecycle_preserves_deleted_rule(
         "percentage": "20.25",
     }
 
-    assert (await client.get("/split-rules?status=active", headers=headers)).json()[0]["id"] == (
+    assert (
+        await client.get("/api/v1/split-rules?status=active", headers=headers)
+    ).json()[0]["id"] == (
         rule["id"]
     )
-    assert (await client.delete(f"/split-rules/{rule['id']}", headers=headers)).status_code == 204
-    assert (await client.get("/split-rules", headers=headers)).json() == []
+    deleted = await client.delete(f"/api/v1/split-rules/{rule['id']}", headers=headers)
+    assert deleted.status_code == 204
+    assert (await client.get("/api/v1/split-rules", headers=headers)).json() == []
     with session_factory() as db:
         stored = db.scalar(select(SplitRule).where(SplitRule.id == UUID(rule["id"])))
         assert stored is not None
@@ -166,8 +171,9 @@ async def test_split_rules_enforce_one_live_rule_per_owned_destination(
         "allocation": {"method": "fixed_amount", "amount_minor": 75_000},
         "priority": 1,
     }
-    assert (await client.post("/split-rules", headers=headers, json=payload)).status_code == 201
-    duplicate = await client.post("/split-rules", headers=headers, json=payload)
+    created = await client.post("/api/v1/split-rules", headers=headers, json=payload)
+    assert created.status_code == 201
+    duplicate = await client.post("/api/v1/split-rules", headers=headers, json=payload)
     assert duplicate.status_code == 409
 
     other_headers = create_auth_headers(
@@ -175,7 +181,7 @@ async def test_split_rules_enforce_one_live_rule_per_owned_destination(
         "other-rules@example.com",
         "other-rules-session",
     )
-    unauthorized = await client.post("/split-rules", headers=other_headers, json=payload)
+    unauthorized = await client.post("/api/v1/split-rules", headers=other_headers, json=payload)
     assert unauthorized.status_code == 404
 
 
@@ -198,7 +204,7 @@ async def test_split_rule_validates_amount_percentage_and_priority(
         {**base_payload, "allocation": {"method": "percentage", "percentage": "1.001"}},
     ]
     for payload in invalid_cases:
-        response = await client.post("/split-rules", headers=headers, json=payload)
+        response = await client.post("/api/v1/split-rules", headers=headers, json=payload)
         assert response.status_code == 422
 
 
@@ -229,11 +235,11 @@ async def test_beneficiary_rule_is_ordered_and_recreated_after_soft_delete(
         "allocation": {"method": "percentage", "percentage": "10"},
         "priority": 2,
     }
-    created = await client.post("/split-rules", headers=headers, json=payload)
+    created = await client.post("/api/v1/split-rules", headers=headers, json=payload)
     assert created.status_code == 201
     wallet_id = create_wallet(session_factory)
     higher_priority = await client.post(
-        "/split-rules",
+        "/api/v1/split-rules",
         headers=headers,
         json={
             "name": "Savings",
@@ -244,12 +250,12 @@ async def test_beneficiary_rule_is_ordered_and_recreated_after_soft_delete(
         },
     )
     assert higher_priority.status_code == 201
-    ordered = await client.get("/split-rules", headers=headers)
+    ordered = await client.get("/api/v1/split-rules", headers=headers)
     assert [rule["id"] for rule in ordered.json()] == [
         higher_priority.json()["id"],
         created.json()["id"],
     ]
-    await client.delete(f"/split-rules/{created.json()['id']}", headers=headers)
-    recreated = await client.post("/split-rules", headers=headers, json=payload)
+    await client.delete(f"/api/v1/split-rules/{created.json()['id']}", headers=headers)
+    recreated = await client.post("/api/v1/split-rules", headers=headers, json=payload)
     assert recreated.status_code == 201
     assert recreated.json()["allocation"]["percentage"] == "10"

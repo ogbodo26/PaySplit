@@ -18,6 +18,7 @@ class EmailSender(Protocol):
         subject: str,
         body: str,
         headers: Mapping[str, str] | None = None,
+        html_body: str | None = None,
     ) -> None: ...
 
 
@@ -31,6 +32,7 @@ class SmtpEmailSender:
         subject: str,
         body: str,
         headers: Mapping[str, str] | None = None,
+        html_body: str | None = None,
     ) -> None:
         message = EmailMessage()
         message["From"] = self.settings.email_from_address
@@ -39,6 +41,8 @@ class SmtpEmailSender:
         for name, value in (headers or {}).items():
             message[name] = value
         message.set_content(body)
+        if html_body is not None:
+            message.add_alternative(html_body, subtype="html")
 
         try:
             if self.settings.smtp_use_ssl:

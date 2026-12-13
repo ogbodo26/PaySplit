@@ -39,8 +39,12 @@ def test_swagger_metadata_groups_and_authorizes_protected_endpoints() -> None:
         "type": "http",
         "scheme": "bearer",
     }
-    assert schema["paths"]["/wallets"]["get"]["security"] == [{"HTTPBearer": []}]
-    assert "security" not in schema["paths"]["/webhooks/paystack"]["post"]
+    assert "/api/v1/auth/register" in schema["paths"]
+    assert "/auth/register" not in schema["paths"]
+    assert "/health" in schema["paths"]
+    assert "/health/ready" in schema["paths"]
+    assert schema["paths"]["/api/v1/wallets"]["get"]["security"] == [{"HTTPBearer": []}]
+    assert "security" not in schema["paths"]["/api/v1/webhooks/paystack"]["post"]
 
 
 def test_swagger_request_examples_are_available_for_core_workflows() -> None:

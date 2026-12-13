@@ -88,7 +88,7 @@ async def test_wallet_crud_archives_without_deleting_history(
 ) -> None:
     headers = create_auth_headers(session_factory, "wallet@example.com", "wallet-session")
     created = await client.post(
-        "/wallets",
+        "/api/v1/wallets",
         headers=headers,
         json={
             "name": "Emergency Fund",
@@ -102,7 +102,7 @@ async def test_wallet_crud_archives_without_deleting_history(
     assert wallet["currency"] == "NGN"
 
     updated = await client.patch(
-        f"/wallets/{wallet['id']}",
+        f"/api/v1/wallets/{wallet['id']}",
         headers=headers,
         json={"target_amount_minor": None, "category": "Long-term savings"},
     )
@@ -111,12 +111,16 @@ async def test_wallet_crud_archives_without_deleting_history(
     assert updated.json()["category"] == "Long-term savings"
 
     other_owner = create_auth_headers(session_factory, "another@example.com", "other-session")
-    assert (await client.get(f"/wallets/{wallet['id']}", headers=other_owner)).status_code == 404
+    hidden_wallet = await client.get(
+        f"/api/v1/wallets/{wallet['id']}",
+        headers=other_owner,
+    )
+    assert hidden_wallet.status_code == 404
 
-    archived = await client.delete(f"/wallets/{wallet['id']}", headers=headers)
+    archived = await client.delete(f"/api/v1/wallets/{wallet['id']}", headers=headers)
     assert archived.status_code == 204
-    assert (await client.get(f"/wallets/{wallet['id']}", headers=headers)).status_code == 404
-    assert (await client.get("/wallets", headers=headers)).json() == []
+    assert (await client.get(f"/api/v1/wallets/{wallet['id']}", headers=headers)).status_code == 404
+    assert (await client.get("/api/v1/wallets", headers=headers)).json() == []
 
     with session_factory() as db:
         stored = db.scalar(select(Wallet).where(Wallet.id == UUID(wallet["id"])))
@@ -132,13 +136,13 @@ async def test_wallet_balance_comes_from_ledger_and_is_owner_scoped(
 ) -> None:
     headers = create_auth_headers(session_factory, "wallet-balance@example.com", "wallet-balance")
     created = await client.post(
-        "/wallets",
+        "/api/v1/wallets",
         headers=headers,
         json={"name": "Emergency Fund", "category": "Savings"},
     )
     assert created.status_code == 201
     wallet_id = UUID(created.json()["id"])
-    url = f"/wallets/{wallet_id}/balance"
+    url = f"/api/v1/wallets/{wallet_id}/balance"
 
     empty_balance = await client.get(url, headers=headers)
     assert empty_balance.status_code == 200
@@ -194,7 +198,7 @@ async def test_wallet_balance_comes_from_ledger_and_is_owner_scoped(
     )
     assert (await client.get(url, headers=other_owner)).status_code == 404
 
-    assert (await client.delete(f"/wallets/{wallet_id}", headers=headers)).status_code == 204
+    assert (await client.delete(f"/api/v1/wallets/{wallet_id}", headers=headers)).status_code == 204
     assert (await client.get(url, headers=headers)).status_code == 404
 
 
@@ -205,7 +209,7 @@ async def test_beneficiary_crud_masks_account_number_and_preserves_archived_row(
 ) -> None:
     headers = create_auth_headers(session_factory, "beneficiary@example.com", "beneficiary-session")
     created = await client.post(
-        "/beneficiaries",
+        "/api/v1/beneficiaries",
         headers=headers,
         json={
             "name": "Rent",
@@ -220,7 +224,7 @@ async def test_beneficiary_crud_masks_account_number_and_preserves_archived_row(
     assert beneficiary["masked_account_number"] == "******5678"
     assert "0012345678" not in created.text
 
-    listed = await client.get("/beneficiaries", headers=headers)
+    listed = await client.get("/api/v1/beneficiaries", headers=headers)
     assert listed.status_code == 200
     assert listed.json()[0]["masked_account_number"] == "******5678"
     assert "0012345678" not in listed.text
@@ -231,18 +235,18 @@ async def test_beneficiary_crud_masks_account_number_and_preserves_archived_row(
         "other-beneficiary",
     )
     assert (
-        await client.get(f"/beneficiaries/{beneficiary['id']}", headers=other_owner)
+        await client.get(f"/api/v1/beneficiaries/{beneficiary['id']}", headers=other_owner)
     ).status_code == 404
 
     mismatch = await client.patch(
-        f"/beneficiaries/{beneficiary['id']}",
+        f"/api/v1/beneficiaries/{beneficiary['id']}",
         headers=headers,
         json={"bank_name": "Other Bank"},
     )
     assert mismatch.status_code == 422
 
     updated = await client.patch(
-        f"/beneficiaries/{beneficiary['id']}",
+        f"/api/v1/beneficiaries/{beneficiary['id']}",
         headers=headers,
         json={"account_number": "9876543210", "name": "Monthly rent"},
     )
@@ -250,9 +254,9 @@ async def test_beneficiary_crud_masks_account_number_and_preserves_archived_row(
     assert updated.json()["masked_account_number"] == "******3210"
     assert "9876543210" not in updated.text
 
-    archived = await client.delete(f"/beneficiaries/{beneficiary['id']}", headers=headers)
+    archived = await client.delete(f"/api/v1/beneficiaries/{beneficiary['id']}", headers=headers)
     assert archived.status_code == 204
-    assert (await client.get("/beneficiaries", headers=headers)).json() == []
+    assert (await client.get("/api/v1/beneficiaries", headers=headers)).json() == []
 
     with session_factory() as db:
         stored = db.scalar(
@@ -270,14 +274,14 @@ async def test_destination_validation_rejects_invalid_target_and_bank_details(
 ) -> None:
     headers = create_auth_headers(session_factory, "validation@example.com", "validation-session")
     invalid_wallet = await client.post(
-        "/wallets",
+        "/api/v1/wallets",
         headers=headers,
         json={"name": "Bad target", "category": "Savings", "target_amount_minor": 0},
     )
     assert invalid_wallet.status_code == 422
 
     invalid_beneficiary = await client.post(
-        "/beneficiaries",
+        "/api/v1/beneficiaries",
         headers=headers,
         json={
             "name": "Bad account",

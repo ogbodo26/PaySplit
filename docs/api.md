@@ -6,6 +6,10 @@ OpenAPI schema from `/openapi.json`. These endpoints are served by the API
 process; replace `http://localhost:8000` in the examples with the deployment's
 base URL.
 
+All API routes are prefixed with `/api/v1`. The health endpoints remain at
+`/health` and `/health/ready`; documentation remains at `/docs`, `/redoc`, and
+`/openapi.json`.
+
 ## Conventions
 
 - Unless noted otherwise, request and response bodies use JSON and endpoints
@@ -22,11 +26,12 @@ base URL.
 
 ## Authentication
 
-Register, verify the email using the link delivered by email, then sign in.
+Register, then verify the email using the clickable link or by submitting the
+token from the email to the verification endpoint. Then sign in.
 Login returns a bearer token that expires after seven days:
 
 ```sh
-curl -sS -X POST http://localhost:8000/auth/login \
+curl -sS -X POST http://localhost:8000/api/v1/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"ari@example.com","password":"a-strong-password"}'
 ```
@@ -51,7 +56,7 @@ Example response:
 Send the token on protected routes:
 
 ```sh
-curl http://localhost:8000/auth/me \
+curl http://localhost:8000/api/v1/auth/me \
   -H 'Authorization: Bearer <access-token>'
 ```
 
@@ -63,14 +68,15 @@ active sessions for that user.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/auth/register` | Register; sends a verification email (`201`). |
-| `POST` | `/auth/verify-email` | Consume a verification token. |
-| `POST` | `/auth/resend-verification` | Request another verification email. |
-| `POST` | `/auth/login` | Sign in and receive a bearer token. |
-| `POST` | `/auth/logout` | Revoke the current session (`204`). |
-| `GET` | `/auth/me` | Read the authenticated user's basic account details. |
-| `POST` | `/auth/password-reset/request` | Request a reset email. |
-| `POST` | `/auth/password-reset/confirm` | Consume a reset token and set a password. |
+| `POST` | `/api/v1/auth/register` | Register; sends a verification email (`201`). |
+| `GET` | `/api/v1/auth/verify-email?token=...` | Verify using the clickable email link. |
+| `POST` | `/api/v1/auth/verify-email` | Verify by submitting the copied token in JSON. |
+| `POST` | `/api/v1/auth/resend-verification` | Request another verification email. |
+| `POST` | `/api/v1/auth/login` | Sign in and receive a bearer token. |
+| `POST` | `/api/v1/auth/logout` | Revoke the current session (`204`). |
+| `GET` | `/api/v1/auth/me` | Read the authenticated user's basic account details. |
+| `POST` | `/api/v1/auth/password-reset/request` | Request a reset email. |
+| `POST` | `/api/v1/auth/password-reset/confirm` | Consume a reset token and set a password. |
 
 Authentication rate limits are applied by client IP: registration 5/hour,
 login 10/15 minutes, verification resend 3/hour, and password-reset request
@@ -80,13 +86,13 @@ login 10/15 minutes, verification resend 3/hour, and password-reset request
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/profile` | Read profile details. |
-| `PATCH` | `/profile` | Update one or more profile fields. |
-| `POST` | `/kyc/verifications` | Start hosted verification using `{"document_type":"bvn"}` or `{"document_type":"nin"}` (`201`). |
-| `GET` | `/kyc/verifications/{verification_id}` | Read verification status. |
-| `POST` | `/kyc/verifications/{verification_id}/refresh` | Refresh status from the KYC provider. |
-| `POST` | `/kyc/webhooks/dojah` | Receive a signed Dojah callback (`204`). |
-| `GET` | `/financial-eligibility` | Read whether financial actions are currently allowed. |
+| `GET` | `/api/v1/profile` | Read profile details. |
+| `PATCH` | `/api/v1/profile` | Update one or more profile fields. |
+| `POST` | `/api/v1/kyc/verifications` | Start hosted verification using `{"document_type":"bvn"}` or `{"document_type":"nin"}` (`201`). |
+| `GET` | `/api/v1/kyc/verifications/{verification_id}` | Read verification status. |
+| `POST` | `/api/v1/kyc/verifications/{verification_id}/refresh` | Refresh status from the KYC provider. |
+| `POST` | `/api/v1/kyc/webhooks/dojah` | Receive a signed Dojah callback (`204`). |
+| `GET` | `/api/v1/financial-eligibility` | Read whether financial actions are currently allowed. |
 
 Financial actions require an approved KYC record. Profile completion and
 verification can happen before approval. Do not send BVN/NIN values to this API
@@ -97,17 +103,17 @@ flow; the webhook requires the `x-dojah-signature` header.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/wallets` | Create a Wallet (`201`). |
-| `GET` | `/wallets` | List the caller's active Wallets. |
-| `GET` | `/wallets/{wallet_id}` | Read a Wallet. |
-| `PATCH` | `/wallets/{wallet_id}` | Update Wallet name, category, or target. |
-| `DELETE` | `/wallets/{wallet_id}` | Archive a Wallet (`204`). |
-| `GET` | `/wallets/{wallet_id}/balance` | Read derived Wallet balance. |
-| `POST` | `/beneficiaries` | Create a bank Beneficiary (`201`). |
-| `GET` | `/beneficiaries` | List the caller's active Beneficiaries. |
-| `GET` | `/beneficiaries/{beneficiary_id}` | Read a Beneficiary. |
-| `PATCH` | `/beneficiaries/{beneficiary_id}` | Update Beneficiary details. |
-| `DELETE` | `/beneficiaries/{beneficiary_id}` | Archive a Beneficiary (`204`). |
+| `POST` | `/api/v1/wallets` | Create a Wallet (`201`). |
+| `GET` | `/api/v1/wallets` | List the caller's active Wallets. |
+| `GET` | `/api/v1/wallets/{wallet_id}` | Read a Wallet. |
+| `PATCH` | `/api/v1/wallets/{wallet_id}` | Update Wallet name, category, or target. |
+| `DELETE` | `/api/v1/wallets/{wallet_id}` | Archive a Wallet (`204`). |
+| `GET` | `/api/v1/wallets/{wallet_id}/balance` | Read derived Wallet balance. |
+| `POST` | `/api/v1/beneficiaries` | Create a bank Beneficiary (`201`). |
+| `GET` | `/api/v1/beneficiaries` | List the caller's active Beneficiaries. |
+| `GET` | `/api/v1/beneficiaries/{beneficiary_id}` | Read a Beneficiary. |
+| `PATCH` | `/api/v1/beneficiaries/{beneficiary_id}` | Update Beneficiary details. |
+| `DELETE` | `/api/v1/beneficiaries/{beneficiary_id}` | Archive a Beneficiary (`204`). |
 
 Wallet and Beneficiary routes are owner-scoped. Wallet target amounts and
 balances are in minor units. A Beneficiary request uses a three-digit bank code
@@ -140,11 +146,11 @@ Example Beneficiary:
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/salary-account` | Provision an eligible user's dedicated salary account (`201` when created, `200` when already present). |
-| `GET` | `/salary-account` | Read the caller's salary account. |
-| `GET` | `/salary-account/balance` | Read available salary balance in minor units. |
-| `GET` | `/salary-account/payins?limit=50` | List confirmed pay-ins (limit 1-100). |
-| `POST` | `/webhooks/paystack` | Receive signed Paystack pay-in or transfer events (`204`). |
+| `POST` | `/api/v1/salary-account` | Provision an eligible user's dedicated salary account (`201` when created, `200` when already present). |
+| `GET` | `/api/v1/salary-account` | Read the caller's salary account. |
+| `GET` | `/api/v1/salary-account/balance` | Read available salary balance in minor units. |
+| `GET` | `/api/v1/salary-account/payins?limit=50` | List confirmed pay-ins (limit 1-100). |
+| `POST` | `/api/v1/webhooks/paystack` | Receive signed Paystack pay-in or transfer events (`204`). |
 
 Salary accounts are available to eligible Nigerian users with a saved phone
 number. Confirmed Paystack `charge.success` events create pay-in receipts,
@@ -175,19 +181,19 @@ Example fixed-amount rule:
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/split-rules` | Create a draft rule (`201`). |
-| `GET` | `/split-rules` | List rules; optional `status` filter. |
-| `GET` | `/split-rules/{rule_id}` | Read a rule. |
-| `PATCH` | `/split-rules/{rule_id}` | Update rule fields. Destination type and ID must be supplied together. |
-| `POST` | `/split-rules/{rule_id}/activate` | Activate a draft rule. |
-| `POST` | `/split-rules/{rule_id}/pause` | Pause a rule. |
-| `POST` | `/split-rules/{rule_id}/resume` | Resume a paused rule. |
-| `DELETE` | `/split-rules/{rule_id}` | Soft-delete a rule (`204`). |
-| `GET` | `/salary-account/payins/{payin_id}/split-preview` | Preview a pay-in's split without posting ledger entries. |
-| `POST` | `/salary-account/split-executions/run-now` | Run active rules against available salary balance. |
-| `GET` | `/salary-account/payins/{payin_id}/split-execution` | Read the execution for a pay-in. |
-| `GET` | `/split-executions/{execution_id}` | Read execution and allocation details. |
-| `GET` | `/split-executions` | List paginated executions. |
+| `POST` | `/api/v1/split-rules` | Create a draft rule (`201`). |
+| `GET` | `/api/v1/split-rules` | List rules; optional `status` filter. |
+| `GET` | `/api/v1/split-rules/{rule_id}` | Read a rule. |
+| `PATCH` | `/api/v1/split-rules/{rule_id}` | Update rule fields. Destination type and ID must be supplied together. |
+| `POST` | `/api/v1/split-rules/{rule_id}/activate` | Activate a draft rule. |
+| `POST` | `/api/v1/split-rules/{rule_id}/pause` | Pause a rule. |
+| `POST` | `/api/v1/split-rules/{rule_id}/resume` | Resume a paused rule. |
+| `DELETE` | `/api/v1/split-rules/{rule_id}` | Soft-delete a rule (`204`). |
+| `GET` | `/api/v1/salary-account/payins/{payin_id}/split-preview` | Preview a pay-in's split without posting ledger entries. |
+| `POST` | `/api/v1/salary-account/split-executions/run-now` | Run active rules against available salary balance. |
+| `GET` | `/api/v1/salary-account/payins/{payin_id}/split-execution` | Read the execution for a pay-in. |
+| `GET` | `/api/v1/split-executions/{execution_id}` | Read execution and allocation details. |
+| `GET` | `/api/v1/split-executions` | List paginated executions. |
 
 `run-now` requires an `Idempotency-Key` header (1-128 non-whitespace
 characters), financial eligibility, an existing salary account, available
@@ -203,11 +209,11 @@ the pay-in already has an execution; retrieve the saved result instead.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/transactions` | List paginated transaction history. |
-| `GET` | `/transactions/{transaction_id}` | Read an owned transaction and its user ledger entries. |
-| `GET` | `/transactions/{transaction_id}/receipt.pdf` | Download an owner-scoped PDF receipt. |
-| `GET` | `/statements.csv?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD` | Download an inclusive-date CSV statement. |
-| `GET` | `/statements.pdf?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD` | Download an inclusive-date PDF statement. |
+| `GET` | `/api/v1/transactions` | List paginated transaction history. |
+| `GET` | `/api/v1/transactions/{transaction_id}` | Read an owned transaction and its user ledger entries. |
+| `GET` | `/api/v1/transactions/{transaction_id}/receipt.pdf` | Download an owner-scoped PDF receipt. |
+| `GET` | `/api/v1/statements.csv?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD` | Download an inclusive-date CSV statement. |
+| `GET` | `/api/v1/statements.pdf?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD` | Download an inclusive-date PDF statement. |
 
 Transaction history supports `limit` (1-100), `offset` (0-10,000),
 `start_date`, and `end_date`. Statement exports require both dates, are limited
@@ -219,10 +225,10 @@ other users' entries are not returned.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/notifications` | List in-app notifications; supports `unread_only`, `limit` (1-100), and `offset`. |
-| `POST` | `/notifications/{notification_id}/read` | Mark an owned in-app notification read. |
-| `GET` | `/notification-preferences` | Read optional email and in-app preferences. |
-| `PUT` | `/notification-preferences` | Set both optional preference flags. |
+| `GET` | `/api/v1/notifications` | List in-app notifications; supports `unread_only`, `limit` (1-100), and `offset`. |
+| `POST` | `/api/v1/notifications/{notification_id}/read` | Mark an owned in-app notification read. |
+| `GET` | `/api/v1/notification-preferences` | Read optional email and in-app preferences. |
+| `PUT` | `/api/v1/notification-preferences` | Set both optional preference flags. |
 
 Security, verification, and financial service notifications are mandatory and
 cannot be disabled with optional preferences. Duplicate events are deduplicated.
@@ -235,10 +241,10 @@ true. There is no public API for granting this role.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/admin/users` | List users; optional exact `email`, `limit` (1-100), and `offset`. |
-| `GET` | `/admin/users/{user_id}` | Inspect one user. |
-| `GET` | `/admin/transactions` | Inspect ledger transactions; optional `user_id`, `start_date`, `end_date`, `limit` (1-100), and `offset`. |
-| `POST` | `/admin/users/{user_id}/sandbox-payins` | Create an idempotent synthetic pay-in in development/test only. |
+| `GET` | `/api/v1/admin/users` | List users; optional exact `email`, `limit` (1-100), and `offset`. |
+| `GET` | `/api/v1/admin/users/{user_id}` | Inspect one user. |
+| `GET` | `/api/v1/admin/transactions` | Inspect ledger transactions; optional `user_id`, `start_date`, `end_date`, `limit` (1-100), and `offset`. |
+| `POST` | `/api/v1/admin/users/{user_id}/sandbox-payins` | Create an idempotent synthetic pay-in in development/test only. |
 
 Admin inspection omits password hashes, phone numbers, bank details, and raw
 provider data; reads and sandbox pay-ins are audited. Sandbox pay-ins require

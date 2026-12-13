@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 
 from paysplit_api.admin.router import router as admin_router
 from paysplit_api.auth.router import router as auth_router
@@ -128,15 +128,18 @@ app = FastAPI(
     redoc_url="/redoc",
     openapi_url="/openapi.json",
 )
-app.include_router(auth_router)
-app.include_router(admin_router)
-app.include_router(destinations_router)
-app.include_router(profile_router)
-app.include_router(kyc_router)
-app.include_router(financial_eligibility_router)
-app.include_router(salary_router)
-app.include_router(split_rules_router)
-app.include_router(split_execution_router)
-app.include_router(history_router)
-app.include_router(notifications_router)
+api_router = APIRouter(prefix="/api/v1")
+api_router.include_router(auth_router)
+api_router.include_router(admin_router)
+api_router.include_router(destinations_router)
+api_router.include_router(profile_router)
+api_router.include_router(kyc_router)
+api_router.include_router(financial_eligibility_router)
+api_router.include_router(salary_router)
+api_router.include_router(split_rules_router)
+api_router.include_router(split_execution_router)
+api_router.include_router(history_router)
+api_router.include_router(notifications_router)
+
+app.include_router(api_router)
 app.include_router(health_router)

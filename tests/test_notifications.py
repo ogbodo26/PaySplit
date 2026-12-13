@@ -82,6 +82,7 @@ class RecordingSender:
         subject: str,
         body: str,
         headers: Mapping[str, str] | None = None,
+        html_body: str | None = None,
     ) -> None:
         if self.fail_next:
             self.fail_next = False
@@ -234,30 +235,30 @@ async def test_notification_api_is_owner_scoped_and_preferences_are_optional(
         db.commit()
 
     headers = {"Authorization": f"Bearer {user_token}"}
-    listed = await client.get("/notifications", headers=headers)
+    listed = await client.get("/api/v1/notifications", headers=headers)
     assert listed.status_code == 200
     assert listed.json()["total"] == 1
     assert listed.json()["items"][0]["id"] == str(owned_notification.id)
 
     marked_read = await client.post(
-        f"/notifications/{owned_notification.id}/read",
+        f"/api/v1/notifications/{owned_notification.id}/read",
         headers=headers,
     )
     assert marked_read.status_code == 200
     assert marked_read.json()["read_at"] is not None
     foreign_read = await client.post(
-        f"/notifications/{other_notification.id}/read",
+        f"/api/v1/notifications/{other_notification.id}/read",
         headers=headers,
     )
     assert foreign_read.status_code == 404
 
-    defaults = await client.get("/notification-preferences", headers=headers)
+    defaults = await client.get("/api/v1/notification-preferences", headers=headers)
     assert defaults.json() == {
         "optional_email_enabled": True,
         "optional_in_app_enabled": True,
     }
     updated = await client.put(
-        "/notification-preferences",
+        "/api/v1/notification-preferences",
         headers=headers,
         json={
             "optional_email_enabled": False,
@@ -270,7 +271,7 @@ async def test_notification_api_is_owner_scoped_and_preferences_are_optional(
         "optional_in_app_enabled": False,
     }
     other_list = await client.get(
-        "/notifications",
+        "/api/v1/notifications",
         headers={"Authorization": f"Bearer {other_token}"},
     )
     assert other_list.json()["total"] == 1

@@ -330,7 +330,7 @@ async def test_transaction_history_is_paginated_filtered_and_owner_scoped(
     owner_headers, identifiers = _seed_history(session_factory)
 
     first_page = await client.get(
-        "/transactions",
+        "/api/v1/transactions",
         params={"limit": 1, "offset": 0},
         headers=owner_headers,
     )
@@ -346,7 +346,7 @@ async def test_transaction_history_is_paginated_filtered_and_owner_scoped(
     assert len(allocation["entries"]) == 2
 
     second_page = await client.get(
-        "/transactions",
+        "/api/v1/transactions",
         params={"limit": 1, "offset": 1},
         headers=owner_headers,
     )
@@ -359,7 +359,7 @@ async def test_transaction_history_is_paginated_filtered_and_owner_scoped(
     assert second_page.json()["items"][0]["transfer_status"] == "queued"
 
     third_page = await client.get(
-        "/transactions",
+        "/api/v1/transactions",
         params={"limit": 1, "offset": 2},
         headers=owner_headers,
     )
@@ -368,7 +368,7 @@ async def test_transaction_history_is_paginated_filtered_and_owner_scoped(
 
     start_date = (datetime.now(UTC) - timedelta(days=1)).date().isoformat()
     filtered = await client.get(
-        "/transactions",
+        "/api/v1/transactions",
         params={"start_date": start_date},
         headers=owner_headers,
     )
@@ -377,7 +377,7 @@ async def test_transaction_history_is_paginated_filtered_and_owner_scoped(
     assert filtered.json()["items"][0]["transaction_type"] == "wallet_allocation"
 
     details = await client.get(
-        f"/transactions/{identifiers['owner_payin_transaction']}",
+        f"/api/v1/transactions/{identifiers['owner_payin_transaction']}",
         headers=owner_headers,
     )
     assert details.status_code == 200
@@ -385,13 +385,13 @@ async def test_transaction_history_is_paginated_filtered_and_owner_scoped(
     assert details.json()["salary_payin_id"] is not None
 
     other_user_transaction = await client.get(
-        f"/transactions/{identifiers['other_transaction']}",
+        f"/api/v1/transactions/{identifiers['other_transaction']}",
         headers=owner_headers,
     )
     assert other_user_transaction.status_code == 404
 
     invalid_range = await client.get(
-        "/transactions",
+        "/api/v1/transactions",
         params={"start_date": "2026-12-13", "end_date": "2026-12-12"},
         headers=owner_headers,
     )
@@ -406,7 +406,7 @@ async def test_split_execution_history_filters_by_owner_and_trigger(
     owner_headers, identifiers = _seed_history(session_factory)
 
     first_page = await client.get(
-        "/split-executions",
+        "/api/v1/split-executions",
         params={"limit": 1},
         headers=owner_headers,
     )
@@ -415,7 +415,7 @@ async def test_split_execution_history_filters_by_owner_and_trigger(
     assert first_page.json()["items"][0]["trigger_type"] == "manual"
 
     manual = await client.get(
-        "/split-executions",
+        "/api/v1/split-executions",
         params={"status": "completed", "trigger_type": "manual"},
         headers=owner_headers,
     )
@@ -426,7 +426,7 @@ async def test_split_execution_history_filters_by_owner_and_trigger(
     )
 
     other_user_execution = await client.get(
-        f"/split-executions/{identifiers['other_execution']}",
+        f"/api/v1/split-executions/{identifiers['other_execution']}",
         headers=owner_headers,
     )
     assert other_user_execution.status_code == 404
@@ -445,7 +445,7 @@ async def test_statement_downloads_include_owner_scoped_rows_and_reconciled_tota
     }
 
     csv_response = await client.get(
-        "/statements.csv",
+        "/api/v1/statements.csv",
         params=params,
         headers=owner_headers,
     )
@@ -470,7 +470,7 @@ async def test_statement_downloads_include_owner_scoped_rows_and_reconciled_tota
     assert totals == {"debit": 0, "credit": 10_000, "internal": 3_000}
 
     pdf_response = await client.get(
-        "/statements.pdf",
+        "/api/v1/statements.pdf",
         params=params,
         headers=owner_headers,
     )
@@ -480,7 +480,7 @@ async def test_statement_downloads_include_owner_scoped_rows_and_reconciled_tota
     assert pdf_response.headers["cache-control"] == "private, no-store"
 
     receipt = await client.get(
-        f"/transactions/{identifiers['owner_payin_transaction']}/receipt.pdf",
+        f"/api/v1/transactions/{identifiers['owner_payin_transaction']}/receipt.pdf",
         headers=owner_headers,
     )
     assert receipt.status_code == 200
@@ -488,13 +488,13 @@ async def test_statement_downloads_include_owner_scoped_rows_and_reconciled_tota
     assert receipt.headers["cache-control"] == "private, no-store"
 
     other_user_receipt = await client.get(
-        f"/transactions/{identifiers['other_transaction']}/receipt.pdf",
+        f"/api/v1/transactions/{identifiers['other_transaction']}/receipt.pdf",
         headers=owner_headers,
     )
     assert other_user_receipt.status_code == 404
 
     invalid_range = await client.get(
-        "/statements.csv",
+        "/api/v1/statements.csv",
         params={
             "start_date": (today + timedelta(days=1)).isoformat(),
             "end_date": today.isoformat(),

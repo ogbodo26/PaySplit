@@ -297,7 +297,7 @@ async def test_preview_is_owner_scoped_read_only_and_uses_active_rules(
         active_rule_id = active_rule.id
 
     response = await client.get(
-        f"/salary-account/payins/{payin_id}/split-preview",
+        f"/api/v1/salary-account/payins/{payin_id}/split-preview",
         headers=headers,
     )
     assert response.status_code == 200
@@ -316,7 +316,7 @@ async def test_preview_is_owner_scoped_read_only_and_uses_active_rules(
         "other-preview-session",
     )
     unauthorized = await client.get(
-        f"/salary-account/payins/{payin_id}/split-preview",
+        f"/api/v1/salary-account/payins/{payin_id}/split-preview",
         headers=other_headers,
     )
     assert unauthorized.status_code == 404
@@ -387,17 +387,17 @@ async def test_manual_split_run_uses_available_balance_and_is_idempotent(
         salary_account_id = account.id
 
     missing_key = await client.post(
-        "/salary-account/split-executions/run-now",
+        "/api/v1/salary-account/split-executions/run-now",
         headers=headers,
     )
     assert missing_key.status_code == 422
 
     first = await client.post(
-        "/salary-account/split-executions/run-now",
+        "/api/v1/salary-account/split-executions/run-now",
         headers={**headers, "Idempotency-Key": "manual-run-1"},
     )
     duplicate = await client.post(
-        "/salary-account/split-executions/run-now",
+        "/api/v1/salary-account/split-executions/run-now",
         headers={**headers, "Idempotency-Key": "manual-run-1"},
     )
 
@@ -410,14 +410,14 @@ async def test_manual_split_run_uses_available_balance_and_is_idempotent(
     assert first.json()["total_wallet_allocated_minor"] == 4_000
 
     details = await client.get(
-        f"/split-executions/{first.json()['id']}",
+        f"/api/v1/split-executions/{first.json()['id']}",
         headers=headers,
     )
     assert details.status_code == 200
     assert details.json()["id"] == first.json()["id"]
 
     second_run = await client.post(
-        "/salary-account/split-executions/run-now",
+        "/api/v1/salary-account/split-executions/run-now",
         headers={**headers, "Idempotency-Key": "manual-run-2"},
     )
     assert second_run.status_code == 200
@@ -432,7 +432,7 @@ async def test_manual_split_run_uses_available_balance_and_is_idempotent(
         db.commit()
 
     no_active_rules = await client.post(
-        "/salary-account/split-executions/run-now",
+        "/api/v1/salary-account/split-executions/run-now",
         headers={**headers, "Idempotency-Key": "manual-run-no-rules"},
     )
     assert no_active_rules.status_code == 409
@@ -445,11 +445,11 @@ async def test_manual_split_run_uses_available_balance_and_is_idempotent(
         db.commit()
 
     final_balance_run = await client.post(
-        "/salary-account/split-executions/run-now",
+        "/api/v1/salary-account/split-executions/run-now",
         headers={**headers, "Idempotency-Key": "manual-run-3"},
     )
     no_balance = await client.post(
-        "/salary-account/split-executions/run-now",
+        "/api/v1/salary-account/split-executions/run-now",
         headers={**headers, "Idempotency-Key": "manual-run-4"},
     )
     assert final_balance_run.status_code == 200

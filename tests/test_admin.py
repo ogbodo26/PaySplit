@@ -133,12 +133,15 @@ async def test_admin_routes_require_admin_role_and_limit_user_data(
         assert customer is not None
         customer_headers = {"Authorization": "Bearer customer-session-token"}
 
-    forbidden = await client.get("/admin/users", headers=customer_headers)
+    forbidden = await client.get("/api/v1/admin/users", headers=customer_headers)
     assert forbidden.status_code == 403
-    unauthenticated = await client.get("/admin/users")
+    unauthenticated = await client.get("/api/v1/admin/users")
     assert unauthenticated.status_code == 401
 
-    users = await client.get("/admin/users?email=CUSTOMER@example.com", headers=admin_headers)
+    users = await client.get(
+        "/api/v1/admin/users?email=CUSTOMER@example.com",
+        headers=admin_headers,
+    )
     assert users.status_code == 200
     assert len(users.json()) == 1
     assert users.json()[0]["email"] == "customer@example.com"
@@ -184,7 +187,7 @@ async def test_admin_sandbox_payin_posts_ledger_and_is_idempotent(
         db.commit()
 
     response = await client.post(
-        f"/admin/users/{customer_id}/sandbox-payins",
+        f"/api/v1/admin/users/{customer_id}/sandbox-payins",
         headers={**admin_headers, "Idempotency-Key": "sandbox-key-0001"},
         json={"amount_minor": 10_000},
     )
@@ -202,7 +205,7 @@ async def test_admin_sandbox_payin_posts_ledger_and_is_idempotent(
         db.commit()
 
     replay = await client.post(
-        f"/admin/users/{customer_id}/sandbox-payins",
+        f"/api/v1/admin/users/{customer_id}/sandbox-payins",
         headers={**admin_headers, "Idempotency-Key": "sandbox-key-0001"},
         json={"amount_minor": 10_000},
     )
@@ -210,7 +213,7 @@ async def test_admin_sandbox_payin_posts_ledger_and_is_idempotent(
     assert replay.json()["id"] == result["id"]
 
     changed_amount = await client.post(
-        f"/admin/users/{customer_id}/sandbox-payins",
+        f"/api/v1/admin/users/{customer_id}/sandbox-payins",
         headers={**admin_headers, "Idempotency-Key": "sandbox-key-0001"},
         json={"amount_minor": 12_000},
     )
@@ -259,7 +262,7 @@ async def test_admin_sandbox_payin_posts_ledger_and_is_idempotent(
         )
 
     transactions = await client.get(
-        f"/admin/transactions?user_id={customer_id}",
+        f"/api/v1/admin/transactions?user_id={customer_id}",
         headers=admin_headers,
     )
     assert transactions.status_code == 200
@@ -279,12 +282,13 @@ async def test_admin_sandbox_payin_disabled_outside_dev_and_test(
         lambda: Settings(
             app_env="production",
             smtp_starttls=True,
+            render_external_url="https://api.example.com",
             frontend_base_url="https://app.example.com",
             rate_limit_secret="a-unique-secret-with-at-least-32-chars",
         ),
     )
     response = await client.post(
-        f"/admin/users/{customer_id}/sandbox-payins",
+        f"/api/v1/admin/users/{customer_id}/sandbox-payins",
         headers={**admin_headers, "Idempotency-Key": "sandbox-key-0002"},
         json={"amount_minor": 10_000},
     )
@@ -313,7 +317,7 @@ async def test_admin_cannot_create_sandbox_payin_for_ineligible_user(
         db.commit()
 
     response = await client.post(
-        f"/admin/users/{customer_id}/sandbox-payins",
+        f"/api/v1/admin/users/{customer_id}/sandbox-payins",
         headers={**admin_headers, "Idempotency-Key": "sandbox-key-0003"},
         json={"amount_minor": 10_000},
     )

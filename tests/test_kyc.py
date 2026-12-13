@@ -146,7 +146,7 @@ async def test_profile_normalizes_nigerian_phone_numbers_and_rejects_invalid(
     auth_headers: dict[str, str],
 ) -> None:
     updated = await client.patch(
-        "/profile",
+        "/api/v1/profile",
         headers=auth_headers,
         json={"phone_number": "0803 123 4567"},
     )
@@ -155,7 +155,7 @@ async def test_profile_normalizes_nigerian_phone_numbers_and_rejects_invalid(
     assert updated.json()["country"] == "NG"
 
     invalid = await client.patch(
-        "/profile",
+        "/api/v1/profile",
         headers=auth_headers,
         json={"phone_number": "+1 415 555 2671"},
     )
@@ -168,7 +168,7 @@ async def test_financial_actions_require_approved_kyc_and_liveness(
     auth_headers: dict[str, str],
     session_factory: sessionmaker[Session],
 ) -> None:
-    initial = await client.get("/financial-eligibility", headers=auth_headers)
+    initial = await client.get("/api/v1/financial-eligibility", headers=auth_headers)
     assert initial.status_code == 200
     assert initial.json() == {"eligible": False, "reason": "kyc_required"}
 
@@ -191,7 +191,7 @@ async def test_financial_actions_require_approved_kyc_and_liveness(
             "reason": "kyc_pending_review",
         }
 
-    pending = await client.get("/financial-eligibility", headers=auth_headers)
+    pending = await client.get("/api/v1/financial-eligibility", headers=auth_headers)
     assert pending.json() == {"eligible": False, "reason": "kyc_pending_review"}
 
     with session_factory() as db:
@@ -203,7 +203,7 @@ async def test_financial_actions_require_approved_kyc_and_liveness(
         assert user is not None
         assert require_financial_eligibility(user, db) is user
 
-    approved = await client.get("/financial-eligibility", headers=auth_headers)
+    approved = await client.get("/api/v1/financial-eligibility", headers=auth_headers)
     assert approved.status_code == 200
     assert approved.json() == {"eligible": True, "reason": None}
 
@@ -215,14 +215,14 @@ async def test_start_verification_rejects_identity_number_and_duplicate_active_f
     provider: StubProvider,
 ) -> None:
     with_identity_number = await client.post(
-        "/kyc/verifications",
+        "/api/v1/kyc/verifications",
         headers=auth_headers,
         json={"document_type": "bvn", "bvn": "12345678901"},
     )
     assert with_identity_number.status_code == 422
 
     response = await client.post(
-        "/kyc/verifications",
+        "/api/v1/kyc/verifications",
         headers=auth_headers,
         json={"document_type": "bvn"},
     )
@@ -232,7 +232,7 @@ async def test_start_verification_rejects_identity_number_and_duplicate_active_f
     assert len(provider.started) == 1
 
     duplicate = await client.post(
-        "/kyc/verifications",
+        "/api/v1/kyc/verifications",
         headers=auth_headers,
         json={"document_type": "nin"},
     )
@@ -247,7 +247,7 @@ async def test_webhook_refresh_uses_provider_result_and_keeps_terminal_status(
     provider: StubProvider,
 ) -> None:
     started = await client.post(
-        "/kyc/verifications",
+        "/api/v1/kyc/verifications",
         headers=auth_headers,
         json={"document_type": "nin"},
     )
@@ -259,7 +259,7 @@ async def test_webhook_refresh_uses_provider_result_and_keeps_terminal_status(
     )
 
     webhook = await client.post(
-        "/kyc/webhooks/dojah",
+        "/api/v1/kyc/webhooks/dojah",
         content=b'{"reference_id":"dojah-reference"}',
         headers={"x-dojah-signature": "test-signature"},
     )
@@ -272,7 +272,7 @@ async def test_webhook_refresh_uses_provider_result_and_keeps_terminal_status(
         status=VerificationStatus.IN_PROGRESS,
     )
     stale_webhook = await client.post(
-        "/kyc/webhooks/dojah",
+        "/api/v1/kyc/webhooks/dojah",
         content=b'{"reference_id":"dojah-reference"}',
         headers={"x-dojah-signature": "test-signature"},
     )

@@ -175,7 +175,7 @@ async def test_salary_account_requires_approved_kyc_and_is_idempotent(
     session_factory: sessionmaker[Session],
     provider: StubSalaryProvider,
 ) -> None:
-    denied = await client.post("/salary-account", headers=auth_headers)
+    denied = await client.post("/api/v1/salary-account", headers=auth_headers)
     assert denied.status_code == 403
     assert denied.json()["detail"]["reason"] == "kyc_required"
     assert provider.provision_calls == 0
@@ -193,7 +193,7 @@ async def test_salary_account_requires_approved_kyc_and_is_idempotent(
         )
         db.commit()
 
-    incomplete_profile = await client.post("/salary-account", headers=auth_headers)
+    incomplete_profile = await client.post("/api/v1/salary-account", headers=auth_headers)
     assert incomplete_profile.status_code == 422
     assert provider.provision_calls == 0
 
@@ -204,12 +204,12 @@ async def test_salary_account_requires_approved_kyc_and_is_idempotent(
         user.phone_number = "+2348031234567"
         db.commit()
 
-    provisioned = await client.post("/salary-account", headers=auth_headers)
+    provisioned = await client.post("/api/v1/salary-account", headers=auth_headers)
     assert provisioned.status_code == 201
     assert provisioned.json()["account_number"] == "9930000737"
     assert provisioned.json()["currency"] == "NGN"
 
-    repeated = await client.post("/salary-account", headers=auth_headers)
+    repeated = await client.post("/api/v1/salary-account", headers=auth_headers)
     assert repeated.status_code == 200
     assert repeated.json()["id"] == provisioned.json()["id"]
     assert provider.provision_calls == 1
@@ -235,7 +235,7 @@ async def test_salary_account_balance_uses_available_ledger_liability(
         db.commit()
         account_id = account.id
 
-    empty_balance = await client.get("/salary-account/balance", headers=auth_headers)
+    empty_balance = await client.get("/api/v1/salary-account/balance", headers=auth_headers)
     assert empty_balance.status_code == 200
     assert empty_balance.json() == {
         "salary_account_id": str(account_id),
@@ -344,7 +344,7 @@ async def test_salary_account_balance_uses_available_ledger_liability(
         )
         db.commit()
 
-    balance = await client.get("/salary-account/balance", headers=auth_headers)
+    balance = await client.get("/api/v1/salary-account/balance", headers=auth_headers)
     assert balance.status_code == 200
     assert balance.json()["available_balance_minor"] == 6_000
 
@@ -367,7 +367,7 @@ async def test_salary_account_balance_uses_available_ledger_liability(
             )
         )
         db.commit()
-    no_account = await client.get("/salary-account/balance", headers=other_user_headers)
+    no_account = await client.get("/api/v1/salary-account/balance", headers=other_user_headers)
     assert no_account.status_code == 404
 
 
@@ -415,7 +415,7 @@ async def test_paystack_webhook_records_each_provider_reference_once(
     )
     body = b'{"event":"charge.success"}'
     oversized = await client.post(
-        "/webhooks/paystack",
+        "/api/v1/webhooks/paystack",
         content=b"x" * 1_048_577,
         headers={"x-paystack-signature": "verified-by-stub"},
     )
@@ -423,12 +423,12 @@ async def test_paystack_webhook_records_each_provider_reference_once(
     assert provider.parse_calls == 0
 
     first = await client.post(
-        "/webhooks/paystack",
+        "/api/v1/webhooks/paystack",
         content=body,
         headers={"x-paystack-signature": "verified-by-stub"},
     )
     duplicate = await client.post(
-        "/webhooks/paystack",
+        "/api/v1/webhooks/paystack",
         content=body,
         headers={"x-paystack-signature": "verified-by-stub"},
     )
@@ -493,7 +493,7 @@ async def test_paystack_webhook_records_each_provider_reference_once(
             for entry in entries
         )
 
-    history = await client.get("/salary-account/payins", headers=auth_headers)
+    history = await client.get("/api/v1/salary-account/payins", headers=auth_headers)
     assert history.status_code == 200
     assert history.json()[0]["amount_minor"] == 12_505_000
 
@@ -584,12 +584,12 @@ async def test_confirmed_payin_allocates_wallets_and_queues_beneficiary_transfer
         currency="NGN",
     )
     first = await client.post(
-        "/webhooks/paystack",
+        "/api/v1/webhooks/paystack",
         content=b"{}",
         headers={"x-paystack-signature": "stub"},
     )
     duplicate = await client.post(
-        "/webhooks/paystack",
+        "/api/v1/webhooks/paystack",
         content=b"{}",
         headers={"x-paystack-signature": "stub"},
     )
@@ -662,10 +662,10 @@ async def test_confirmed_payin_allocates_wallets_and_queues_beneficiary_transfer
                 sum(entry.amount_minor for entry in entries if entry.side == "credit")
             )
 
-    payin = await client.get("/salary-account/payins", headers=auth_headers)
+    payin = await client.get("/api/v1/salary-account/payins", headers=auth_headers)
     payin_id = payin.json()[0]["id"]
     execution_view = await client.get(
-        f"/salary-account/payins/{payin_id}/split-execution",
+        f"/api/v1/salary-account/payins/{payin_id}/split-execution",
         headers=auth_headers,
     )
     assert execution_view.status_code == 200
@@ -673,7 +673,7 @@ async def test_confirmed_payin_allocates_wallets_and_queues_beneficiary_transfer
     assert execution_view.json()["allocations"][0]["transfer_status"] == "queued"
     assert (
         await client.get(
-            f"/salary-account/payins/{payin_id}/split-preview",
+            f"/api/v1/salary-account/payins/{payin_id}/split-preview",
             headers=auth_headers,
         )
     ).status_code == 409
@@ -738,7 +738,7 @@ async def test_paystack_transfer_webhook_settles_a_queued_beneficiary(
         currency="NGN",
     )
     payin_response = await client.post(
-        "/webhooks/paystack",
+        "/api/v1/webhooks/paystack",
         content=b"{}",
         headers={"x-paystack-signature": "stub"},
     )
@@ -750,13 +750,13 @@ async def test_paystack_transfer_webhook_settles_a_queued_beneficiary(
 
     provider.transfer_event = ProviderTransferEvent(reference=reference, status="success")
     transfer_response = await client.post(
-        "/webhooks/paystack",
+        "/api/v1/webhooks/paystack",
         content=b"{}",
         headers={"x-paystack-signature": "stub"},
     )
     assert transfer_response.status_code == 204
     duplicate_transfer_response = await client.post(
-        "/webhooks/paystack",
+        "/api/v1/webhooks/paystack",
         content=b"{}",
         headers={"x-paystack-signature": "stub"},
     )
@@ -784,9 +784,9 @@ async def test_paystack_transfer_webhook_settles_a_queued_beneficiary(
             .where(Notification.event_type == "disbursement_receipt")
         ) == 1
 
-    payins = await client.get("/salary-account/payins", headers=auth_headers)
+    payins = await client.get("/api/v1/salary-account/payins", headers=auth_headers)
     execution_view = await client.get(
-        f"/salary-account/payins/{payins.json()[0]['id']}/split-execution",
+        f"/api/v1/salary-account/payins/{payins.json()[0]['id']}/split-execution",
         headers=auth_headers,
     )
     assert execution_view.status_code == 200

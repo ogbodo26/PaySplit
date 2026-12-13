@@ -1,9 +1,11 @@
 import logging
 from datetime import UTC, datetime, timedelta
+from html import escape
 from typing import Annotated
+from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -123,11 +125,20 @@ def _consume_action_token(
     ).scalar_one_or_none()
 
 
+def _verification_url(token: str) -> str:
+    api_base_url = get_settings().public_api_base_url
+    return (
+        f"{api_base_url}/api/v1/auth/verify-email"
+        f"?token={quote(token, safe='')}"
+    )
+
+
 def _send_action_email(
     sender: EmailSender,
     recipient: str,
     token: str,
     purpose: str,
+    action_url: str | None = None,
 ) -> None:
     settings = get_settings()
     if purpose == EMAIL_VERIFICATION:
@@ -141,17 +152,41 @@ def _send_action_email(
         instruction = "Use this link to reset your password."
         expiry = "This link expires in 1 hour."
 
-    link = f"{settings.frontend_base_url.rstrip('/')}{path}?token={token}"
+    link = action_url or f"{settings.frontend_base_url.rstrip('/')}{path}?token={token}"
+    if purpose == EMAIL_VERIFICATION:
+        body = (
+            f"Use this token to verify your email address:\n\n{token}\n\n"
+            f"Or click this link:\n{link}\n\n{expiry} If you did not request it, "
+            "you can ignore this email."
+        )
+        html_body = (
+            "<p>Use this token to verify your email address:</p>"
+            f"<p><code>{escape(token)}</code></p>"
+            f'<p><a href="{escape(link, quote=True)}" '
+            'style="display:inline-block;padding:12px 20px;background:#14532d;'
+            'color:#ffffff;text-decoration:none;border-radius:4px;">Verify email</a></p>'
+            f"<p>{escape(expiry)} If you did not request it, you can ignore this email.</p>"
+        )
+    else:
+        body = (
+            f"{instruction}\n\n{link}\n\n{expiry} If you did not request it, "
+            "you can ignore this email."
+        )
+        html_body = (
+            f'<p>{escape(instruction)}</p><p><a href="{escape(link, quote=True)}">'
+            f"{escape(link)}</a></p><p>{escape(expiry)} If you did not request it, "
+            "you can ignore this email.</p>"
+        )
     sender.send(
         recipient,
         subject,
-        f"{instruction}\n\n{link}\n\n{expiry} If you did not request it, "
-        "you can ignore this email.",
+        body,
         headers=(
             {"X-PM-Message-Stream": "paysplit_verification_email"}
             if purpose == EMAIL_VERIFICATION
             else None
         ),
+        html_body=html_body,
     )
 
 
@@ -160,9 +195,10 @@ def _send_or_raise(
     recipient: str,
     token: str,
     purpose: str,
+    action_url: str | None = None,
 ) -> None:
     try:
-        _send_action_email(sender, recipient, token, purpose)
+        _send_action_email(sender, recipient, token, purpose, action_url)
     except EmailDeliveryError as exc:
         logger.error("Authentication email could not be delivered")
         detail = (
@@ -206,7 +242,7 @@ def register(
 
     token = _create_action_token(db, user, EMAIL_VERIFICATION, EMAIL_VERIFICATION_TTL)
     db.commit()
-    _send_or_raise(sender, user.email, token, EMAIL_VERIFICATION)
+    _send_or_raise(sender, user.email, token, EMAIL_VERIFICATION, _verification_url(token))
     return MessageResponse(message="Account created. Check your email to verify it.")
 
 
@@ -215,8 +251,20 @@ def verify_email(
     payload: VerifyEmailRequest,
     db: Annotated[Session, Depends(get_db)],
 ) -> MessageResponse:
+    return _verify_email_token(db, payload.token)
+
+
+@router.get("/verify-email", response_model=MessageResponse)
+def verify_email_from_link(
+    token: Annotated[str, Query(min_length=20, max_length=256)],
+    db: Annotated[Session, Depends(get_db)],
+) -> MessageResponse:
+    return _verify_email_token(db, token)
+
+
+def _verify_email_token(db: Session, token: str) -> MessageResponse:
     now = datetime.now(UTC)
-    user_id = _consume_action_token(db, payload.token, EMAIL_VERIFICATION, now)
+    user_id = _consume_action_token(db, token, EMAIL_VERIFICATION, now)
     if user_id is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -245,7 +293,7 @@ def resend_verification(
 
     token = _create_action_token(db, user, EMAIL_VERIFICATION, EMAIL_VERIFICATION_TTL)
     db.commit()
-    _send_or_raise(sender, user.email, token, EMAIL_VERIFICATION)
+    _send_or_raise(sender, user.email, token, EMAIL_VERIFICATION, _verification_url(token))
     return MessageResponse(message=GENERIC_VERIFICATION_MESSAGE)
 
 

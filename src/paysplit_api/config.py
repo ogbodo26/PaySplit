@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     smtp_username: str | None = None
     smtp_password: SecretStr | None = None
     email_from_address: str = "noreply@paysplit.local"
+    render_external_url: str | None = None
     frontend_base_url: str = "http://localhost:3000"
     rate_limit_secret: SecretStr = SecretStr("local-development-only-rate-limit-secret")
     dojah_base_url: Literal["https://sandbox.dojah.io", "https://api.dojah.io"] = (
@@ -32,6 +33,10 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    @property
+    def public_api_base_url(self) -> str:
+        return (self.render_external_url or "http://localhost:8000").rstrip("/")
+
     @model_validator(mode="after")
     def validate_smtp_security(self) -> "Settings":
         if self.smtp_starttls and self.smtp_use_ssl:
@@ -48,6 +53,8 @@ class Settings(BaseSettings):
             raise ValueError("Production requires a unique rate-limit secret of at least 32 chars")
         if self.app_env != "development" and not self.frontend_base_url.startswith("https://"):
             raise ValueError("Production frontend base URL must use HTTPS")
+        if self.app_env != "development" and not self.public_api_base_url.startswith("https://"):
+            raise ValueError("Production API URL must be provided by the host and use HTTPS")
         return self
 
 
