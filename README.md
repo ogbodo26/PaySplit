@@ -36,7 +36,24 @@ authentication, and error handling. `GET /health` checks that the process is
 running, and `GET /health/ready` also checks the PostgreSQL connection.
 Emails sent in local development can be viewed at `http://localhost:8025`.
 
+## Supabase PostgreSQL
+
+The API and Alembic migrations can use a Supabase PostgreSQL project through
+`DATABASE_URL`. See the [Supabase PostgreSQL setup guide](docs/supabase-postgres.md)
+for connection-string requirements, schema-only migration steps, and verification.
+
 Run tests with `pytest` and lint with `ruff check .`.
+
+## GitHub Actions and Render
+
+GitHub Actions runs lint and tests for pull requests and pushes to `main`.
+Successful pushes to `main` apply pending Alembic migrations to Supabase, then
+trigger a Render deploy. You can also manually run the workflow on `main` from
+the GitHub **Actions** tab. Add the Supabase connection URL as the repository
+secret `SUPABASE_DATABASE_URL` and the service's deploy hook URL as
+`RENDER_DEPLOY_HOOK_URL` in GitHub **Settings → Secrets and variables →
+Actions**. If Render automatic deploys are enabled, disable them to avoid
+duplicate deploys.
 
 ## Authentication
 
@@ -52,6 +69,13 @@ Registration is limited to 5 requests per client IP per hour, sign-in to 10 per
 are configurable through environment variables. Local development uses Mailpit;
 production must configure an approved SMTP sandbox or provider and use TLS, plus
 a unique `RATE_LIMIT_SECRET` of at least 32 characters.
+
+For Postmark, enable SMTP for the server and configure `SMTP_HOST=smtp.postmarkapp.com`,
+`SMTP_PORT=587`, `SMTP_STARTTLS=true`, and `SMTP_USE_SSL=false`. Set both
+`SMTP_USERNAME` and `SMTP_PASSWORD` to the Postmark Server API Token, and use a
+verified sender address in `EMAIL_FROM_ADDRESS`. The mailer uses Postmark's
+default transactional message stream. Keep the token in your deployment's
+secret environment variables; never commit it.
 
 ## Profile and identity verification
 
