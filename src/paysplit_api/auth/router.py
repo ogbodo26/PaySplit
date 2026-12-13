@@ -147,6 +147,11 @@ def _send_action_email(
         subject,
         f"{instruction}\n\n{link}\n\n{expiry} If you did not request it, "
         "you can ignore this email.",
+        headers=(
+            {"X-PM-Message-Stream": "paysplit_verification_email"}
+            if purpose == EMAIL_VERIFICATION
+            else None
+        ),
     )
 
 

@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator, Generator
+from collections.abc import AsyncIterator, Generator, Mapping
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -76,7 +76,13 @@ class RecordingSender:
         self.fail_next = True
         self.messages: list[tuple[str, str, str]] = []
 
-    def send(self, recipient: str, subject: str, body: str) -> None:
+    def send(
+        self,
+        recipient: str,
+        subject: str,
+        body: str,
+        headers: Mapping[str, str] | None = None,
+    ) -> None:
         if self.fail_next:
             self.fail_next = False
             raise EmailDeliveryError("temporary failure")

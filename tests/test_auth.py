@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator, Generator
+from collections.abc import AsyncIterator, Generator, Mapping
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
@@ -19,10 +19,16 @@ from paysplit_api.main import app
 
 class RecordingEmailSender:
     def __init__(self) -> None:
-        self.messages: list[tuple[str, str, str]] = []
+        self.messages: list[tuple[str, str, str, Mapping[str, str] | None]] = []
 
-    def send(self, recipient: str, subject: str, body: str) -> None:
-        self.messages.append((recipient, subject, body))
+    def send(
+        self,
+        recipient: str,
+        subject: str,
+        body: str,
+        headers: Mapping[str, str] | None = None,
+    ) -> None:
+        self.messages.append((recipient, subject, body, headers))
 
     def latest_token(self) -> str:
         link = self.messages[-1][2].splitlines()[2]
@@ -101,6 +107,9 @@ async def register_and_verify(client: AsyncClient, mailer: RecordingEmailSender)
     )
     assert response.status_code == 201
     assert mailer.messages[-1][0] == "ari.user@example.com"
+    assert mailer.messages[-1][3] == {
+        "X-PM-Message-Stream": "paysplit_verification_email"
+    }
     token = mailer.latest_token()
     verification = await client.post("/auth/verify-email", json={"token": token})
     assert verification.status_code == 200
@@ -313,6 +322,7 @@ async def test_password_reset_revokes_existing_sessions(
         json={"email": "ari.user@example.com"},
     )
     assert request.status_code == 200
+    assert mailer.messages[-1][3] is None
     reset_token = mailer.latest_token()
     with session_factory() as db:
         stored_token = db.scalar(select(ActionToken).where(ActionToken.purpose == "password_reset"))

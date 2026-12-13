@@ -1,5 +1,6 @@
 import smtplib
 import ssl
+from collections.abc import Mapping
 from email.message import EmailMessage
 from typing import Protocol
 
@@ -11,18 +12,32 @@ class EmailDeliveryError(Exception):
 
 
 class EmailSender(Protocol):
-    def send(self, recipient: str, subject: str, body: str) -> None: ...
+    def send(
+        self,
+        recipient: str,
+        subject: str,
+        body: str,
+        headers: Mapping[str, str] | None = None,
+    ) -> None: ...
 
 
 class SmtpEmailSender:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
 
-    def send(self, recipient: str, subject: str, body: str) -> None:
+    def send(
+        self,
+        recipient: str,
+        subject: str,
+        body: str,
+        headers: Mapping[str, str] | None = None,
+    ) -> None:
         message = EmailMessage()
         message["From"] = self.settings.email_from_address
         message["To"] = recipient
         message["Subject"] = subject
+        for name, value in (headers or {}).items():
+            message[name] = value
         message.set_content(body)
 
         try:
