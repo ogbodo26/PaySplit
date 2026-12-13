@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import (
     BaseModel,
+    ConfigDict,
     EmailStr,
     Field,
     StringConstraints,
@@ -15,6 +16,20 @@ Password = Annotated[str, StringConstraints(min_length=12, max_length=128)]
 
 
 class RegisterRequest(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "first_name": "Ari",
+                    "last_name": "User",
+                    "email": "ari@example.com",
+                    "password": "replace-with-a-strong-password",
+                    "confirm_password": "replace-with-a-strong-password",
+                }
+            ]
+        }
+    )
+
     first_name: Name
     last_name: Name
     email: EmailStr
@@ -29,6 +44,10 @@ class RegisterRequest(BaseModel):
 
 
 class VerifyEmailRequest(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={"examples": [{"token": "<verification-token-from-email>"}]},
+    )
+
     token: Annotated[str, Field(min_length=20, max_length=256)]
 
 
@@ -37,15 +56,39 @@ class ResendVerificationRequest(BaseModel):
 
 
 class LoginRequest(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {"email": "ari@example.com", "password": "replace-with-your-password"}
+            ]
+        }
+    )
+
     email: EmailStr
     password: Annotated[str, StringConstraints(min_length=1, max_length=128)]
 
 
 class PasswordResetRequest(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={"examples": [{"email": "ari@example.com"}]},
+    )
+
     email: EmailStr
 
 
 class PasswordResetConfirmRequest(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "token": "<reset-token-from-email>",
+                    "password": "replace-with-a-strong-password",
+                    "confirm_password": "replace-with-a-strong-password",
+                }
+            ]
+        }
+    )
+
     token: Annotated[str, Field(min_length=20, max_length=256)]
     password: Password
     confirm_password: Password

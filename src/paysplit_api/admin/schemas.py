@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class AdminUserResponse(BaseModel):
@@ -35,6 +35,10 @@ class AdminTransactionPageResponse(BaseModel):
 
 
 class SandboxPayinCreateRequest(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={"examples": [{"amount_minor": 100000}]},
+    )
+
     amount_minor: int = Field(gt=0, le=9_223_372_036_854_775_807)
 
 

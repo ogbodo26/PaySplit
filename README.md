@@ -30,8 +30,10 @@ Requirements: Python 3.12+ and Docker Compose.
    ```
 
 The API is available at `http://localhost:8000`; interactive OpenAPI docs are at
-`http://localhost:8000/docs`. `GET /health` checks that the process is running,
-and `GET /health/ready` also checks the PostgreSQL connection.
+`http://localhost:8000/docs`; ReDoc is at `/redoc` and the OpenAPI schema is at
+`/openapi.json`. See the [API guide](docs/api.md) for endpoint groups, examples,
+authentication, and error handling. `GET /health` checks that the process is
+running, and `GET /health/ready` also checks the PostgreSQL connection.
 Emails sent in local development can be viewed at `http://localhost:8025`.
 
 Run tests with `pytest` and lint with `ruff check .`.

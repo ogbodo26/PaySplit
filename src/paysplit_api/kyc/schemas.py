@@ -7,7 +7,10 @@ from paysplit_api.kyc.providers.base import IdentityDocumentType, VerificationSt
 
 
 class VerificationStartRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={"examples": [{"document_type": "bvn"}]},
+    )
 
     document_type: IdentityDocumentType
 

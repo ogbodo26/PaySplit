@@ -40,7 +40,27 @@ Allocation = Annotated[
 
 
 class SplitRuleCreateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_extra={
+            "examples": [
+                {
+                    "name": "Emergency savings",
+                    "destination_type": "wallet",
+                    "destination_id": "8fd27f2c-9904-4f4a-9c75-b0cd8858bfc2",
+                    "allocation": {"method": "fixed_amount", "amount_minor": 250000},
+                    "priority": 1,
+                },
+                {
+                    "name": "Long-term savings",
+                    "destination_type": "wallet",
+                    "destination_id": "4fc1102c-08df-4c62-9c8d-86345f21b4bf",
+                    "allocation": {"method": "percentage", "percentage": 10},
+                    "priority": 2,
+                },
+            ]
+        },
+    )
 
     name: RuleName
     destination_type: DestinationType

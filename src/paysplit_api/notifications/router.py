@@ -41,6 +41,17 @@ class NotificationPreferencesResponse(BaseModel):
 
 
 class NotificationPreferencesUpdateRequest(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "optional_email_enabled": True,
+                    "optional_in_app_enabled": True,
+                }
+            ]
+        }
+    )
+
     optional_email_enabled: bool
     optional_in_app_enabled: bool
 
